@@ -2,21 +2,26 @@ name: Build Photo2Mac DMG
 
 on:
   push:
-    branches:
-      - main
+    tags:
+      - "v*"
   workflow_dispatch:
     inputs:
       version:
         description: "Release tag/version suffix for the DMG"
         required: false
-        default: "v0.3.4-webp-convert"
+        default: "v0.3.8-realplksr"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: macos-15-intel
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -48,7 +53,7 @@ jobs:
           elif [[ -n "${{ inputs.version }}" ]]; then
             VERSION="${{ inputs.version }}"
           else
-            VERSION="v0.3.4-webp-convert"
+            VERSION="v0.3.8-${GITHUB_SHA::7}"
           fi
           echo "BUILD_VERSION=$VERSION" >> "$GITHUB_ENV"
           ./build/package.sh "$VERSION"

@@ -194,7 +194,19 @@ enum RealPLKSRUpscaler {
                         outBytesPerRow: outBytesPerRow
                     ) { Float($0) }
                     #else
-                    return nil
+                    let outPtr = outArray.dataPointer.assumingMemoryBound(to: UInt16.self)
+                    copyTile(
+                        outPtr,
+                        to: &outRGBA,
+                        outTileSize: outTileSize,
+                        outPlane: outPlane,
+                        outPad: outPad,
+                        copyW: copyW,
+                        copyH: copyH,
+                        dstOriginX: dstOriginX,
+                        dstOriginY: dstOriginY,
+                        outBytesPerRow: outBytesPerRow
+                    ) { float16BitsToFloat($0) }
                     #endif
                 } else {
                     let outPtr = outArray.dataPointer.assumingMemoryBound(to: Float.self)
@@ -282,4 +294,27 @@ enum RealPLKSRUpscaler {
         if v >= 1 { return 255 }
         return UInt8((v * 255.0).rounded())
     }
+
+    #if !arch(arm64)
+    /// Decodes an IEEE 754 binary16 bit pattern to Float on architectures without Swift Float16.
+    @inline(__always)
+    private static func float16BitsToFloat(_ h: UInt16) -> Float {
+        let sign = UInt32(h & 0x8000) << 16
+        let exp = UInt32(h & 0x7C00) >> 10
+        let frac = UInt32(h & 0x03FF)
+        if exp == 0 {
+            if frac == 0 { return Float(bitPattern: sign) }
+            var f = frac
+            var e: UInt32 = 113
+            while (f & 0x0400) == 0 {
+                f <<= 1
+                e -= 1
+            }
+            return Float(bitPattern: sign | (e << 23) | ((f & 0x03FF) << 13))
+        } else if exp == 31 {
+            return Float(bitPattern: sign | 0x7F80_0000 | (frac << 13))
+        }
+        return Float(bitPattern: sign | ((exp + 112) << 23) | (frac << 13))
+    }
+    #endif
 }
