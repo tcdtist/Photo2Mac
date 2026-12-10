@@ -11,14 +11,14 @@ on:
       version:
         description: "Release tag/version suffix for the DMG"
         required: false
-        default: "v0.3.1-9x19"
+        default: "v0.3.2-custom-ratio"
 
 permissions:
   contents: write
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -46,7 +46,7 @@ jobs:
           elif [[ -n "${{ inputs.version }}" ]]; then
             VERSION="${{ inputs.version }}"
           else
-            VERSION="v0.3.1-9x19"
+            VERSION="v0.3.2-custom-ratio"
           fi
           echo "BUILD_VERSION=$VERSION" >> "$GITHUB_ENV"
           ./build/package.sh "$VERSION"
