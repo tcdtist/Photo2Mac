@@ -1,0 +1,66 @@
+name: Build Photo2Mac DMG
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag/version suffix for the DMG"
+        required: false
+        default: "v0.3.1-9x19"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Run unit tests
+        run: |
+          xcodebuild test \
+            -project Photo2Mac.xcodeproj \
+            -scheme Photo2Mac \
+            -destination "platform=macOS" \
+            CODE_SIGN_IDENTITY="-"
+
+      - name: Build and package DMG (ad-hoc signed)
+        env:
+          DEVELOPER_ID: "-"
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            VERSION="${{ github.ref_name }}"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="v0.3.1-9x19"
+          fi
+          echo "BUILD_VERSION=$VERSION" >> "$GITHUB_ENV"
+          ./build/package.sh "$VERSION"
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Photo2Mac-${{ env.BUILD_VERSION }}-dmg
+          path: .dist/Photo2Mac-*.dmg
+          if-no-files-found: error
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: .dist/Photo2Mac-*.dmg
+          generate_release_notes: true

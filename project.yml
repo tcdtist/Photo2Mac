@@ -74,7 +74,7 @@ targets:
         # no system profile is ever sent.
         SUFeedURL: "https://cremenescu.ro/assets/photo2mac-appcast.xml"
         SUPublicEDKey: "H3Hm6zo4EVt4Dva4QV1/+HLK1c9ajCvl/pApbxsTAvU="
-        SUEnableAutomaticChecks: true
+        SUEnableAutomaticChecks: false
         SUScheduledCheckInterval: 86400
         SUAutomaticallyUpdate: false
         SUEnableSystemProfiling: false

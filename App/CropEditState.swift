@@ -9,7 +9,7 @@ import CoreImage
 enum CropAspect: String, CaseIterable, Identifiable {
     // Order matters: this is the order shown in the picker.
     case original, square, fourThree, threeFour, threeTwo, twoThree
-    case sixteenNine, nineSixteen, free
+    case sixteenNine, nineSixteen, nineNineteen, free
 
     var id: String { rawValue }
 
@@ -24,6 +24,7 @@ enum CropAspect: String, CaseIterable, Identifiable {
         case .twoThree: return "2:3"
         case .sixteenNine: return "16:9"
         case .nineSixteen: return "9:16"
+        case .nineNineteen: return "9:19"
         }
     }
 
@@ -40,6 +41,7 @@ enum CropAspect: String, CaseIterable, Identifiable {
         case .twoThree: return 2.0 / 3.0
         case .sixteenNine: return 16.0 / 9.0
         case .nineSixteen: return 9.0 / 16.0
+        case .nineNineteen: return 9.0 / 19.0
         }
     }
 }

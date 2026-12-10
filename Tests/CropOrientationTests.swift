@@ -95,6 +95,23 @@ final class CropOrientationTests: XCTestCase {
                       "cropping the bottom half returned \(c) — expected blue (the bottom half).")
     }
 
+    func testNineNineteenAspectRatioAndApplyAspect() throws {
+        XCTAssertEqual(CropAspect.nineNineteen.label, "9:19")
+        let expected = CGFloat(9.0 / 19.0)
+        let computed = try XCTUnwrap(CropAspect.nineNineteen.ratio(imageSize: CGSize(width: 1000, height: 1000)))
+        XCTAssertEqual(computed, expected, accuracy: 0.0001)
+
+        let img = try makeTopRedBottomBlue()
+        let state = CropEditState(preCropImage: img, initialCrop: nil)
+        state.aspect = .nineNineteen
+
+        XCTAssertEqual(state.rect.width / state.rect.height, expected, accuracy: 0.001)
+        XCTAssertGreaterThanOrEqual(state.rect.minX, 0)
+        XCTAssertGreaterThanOrEqual(state.rect.minY, 0)
+        XCTAssertLessThanOrEqual(state.rect.maxX, img.size.width + 0.001)
+        XCTAssertLessThanOrEqual(state.rect.maxY, img.size.height + 0.001)
+    }
+
     // MARK: - helpers
 
     private func applyingCrop(_ stack: EditStack, _ crop: CropRect) -> EditStack {
