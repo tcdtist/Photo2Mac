@@ -23,3 +23,10 @@ This product includes or links to third-party software:
    permissive licenses, listed in Sparkle's LICENSE file)
    Embedded as Sparkle.framework for automatic updates.
 ================================================================================
+
+3. SPAN (2xNomosUni_span_multijpg_ldl)
+   Source: https://huggingface.co/Phips/2xNomosUni_span_multijpg_ldl
+   Author: Philip Hofmann (based on SPAN by Hongyu An et al.)
+   License: Creative Commons Attribution 4.0 (CC BY 4.0)
+   Bundled as CoreML FP16 model under App/Resources/SPAN2x.mlmodelc.
+================================================================================

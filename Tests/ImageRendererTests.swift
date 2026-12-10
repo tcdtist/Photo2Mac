@@ -154,6 +154,15 @@ final class ImageRendererTests: XCTestCase {
         XCTAssertEqual(px.alphaComponent, 0.5, accuracy: 0.08)
     }
 
+    func testSpanUpscaleAvailableAndPreservesDimensions() throws {
+        try XCTSkipUnless(SpanUpscaler.isAvailable, "SPAN2x.mlmodelc not in test bundle")
+        let img = solidImage(width: 64, height: 32, color: .systemBlue)
+        let ci = try XCTUnwrap(ImageRenderer.makeCIImage(from: img))
+        let out = try XCTUnwrap(SpanUpscaler.upscale2x(ci, context: ImageRenderer.sharedContext))
+        XCTAssertEqual(Int(out.extent.width.rounded()), 128)
+        XCTAssertEqual(Int(out.extent.height.rounded()), 64)
+    }
+
     // MARK: - Equatable
 
     // MARK: - Histogram

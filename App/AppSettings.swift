@@ -66,6 +66,7 @@ final class AppSettings: ObservableObject {
     @AppStorage("autoConvertOnSave") var autoConvertOnSave: Bool = false
     @AppStorage("convertQuality") var convertQuality: Double = 0.92
     @AppStorage("autoSaveAfterCrop") var autoSaveAfterCrop: Bool = true
+    @AppStorage("useAIUpscale") var useAIUpscale: Bool = true
     @AppStorage("customCropAspects") var customCropAspectsJSON: String = "[]"
     @AppStorage("defaultCropAspect") var defaultCropAspectKey: String = CropAspect.nineNineteen.storageKey
     @AppStorage("rememberLastCropAspect") var rememberLastCropAspect: Bool = true

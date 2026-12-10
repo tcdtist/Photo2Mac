@@ -124,9 +124,9 @@ public enum ImageRenderer {
         return ci
     }
 
-    /// Resample to `target` pixels. Uses MetalFX Spatial Scaler when upscaling
-    /// on supported Apple Silicon GPUs (with Lanczos alpha preservation and
-    /// Lanczos fallback on downscale or unsupported hardware).
+    /// Resample to `target` pixels. When upscaling, runs SPAN 2× CoreML
+    /// neural super-resolution (if enabled and bundled) followed by MetalFX/Lanczos
+    /// to reach the exact target dimensions cleanly.
     static func resize(_ image: CIImage, to target: CGSize) -> CIImage {
         let src = image.extent
         guard src.width > 0, src.height > 0,
@@ -134,8 +134,22 @@ public enum ImageRenderer {
         else { return image }
 
         let isUpscale = target.width > src.width + 0.5 || target.height > src.height + 0.5
-        if isUpscale, let fx = upscaleWithMetalFX(image, to: target) {
-            return fx
+        if isUpscale {
+            let useAI = UserDefaults.standard.object(forKey: "useAIUpscale") as? Bool ?? true
+            if useAI, let span2x = SpanUpscaler.upscale2x(image, context: sharedContext) {
+                let s2 = span2x.extent.size
+                if abs(s2.width - target.width) <= 0.5 && abs(s2.height - target.height) <= 0.5 {
+                    return span2x
+                }
+                if target.width > s2.width + 0.5 || target.height > s2.height + 0.5,
+                   let fx = upscaleWithMetalFX(span2x, to: target) {
+                    return fx
+                }
+                return lanczosResize(span2x, to: target)
+            }
+            if let fx = upscaleWithMetalFX(image, to: target) {
+                return fx
+            }
         }
 
         let lanczos = lanczosResize(image, to: target)

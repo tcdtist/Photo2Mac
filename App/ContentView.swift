@@ -665,10 +665,46 @@ struct ConvertInspector: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(t("Target format"))
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle(t("Allow auto-convert on Save / Crop / Resize"), isOn: $settings.autoConvertOnSave)
+                    .toggleStyle(.checkbox)
+
+                if settings.autoConvertOnSave {
+                    Text(t("Active: saving or applying Crop/Resize automatically converts and replaces the original file with %@.", settings.convertFormat.shortLabel))
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(t("Auto-convert to"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Picker("", selection: Binding(
+                            get: { settings.convertFormat },
+                            set: { settings.convertFormat = $0 }
+                        )) {
+                            ForEach(ImageFormat.allCases) { fmt in
+                                Text(fmt.label).tag(fmt)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                    }
+                } else {
+                    Text(t("OFF — Saving always keeps and overwrites the original file format (e.g. PNG stays PNG, WebP stays WebP)."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(t("One-time convert"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+
                 Picker("", selection: Binding(
                     get: { settings.convertFormat },
                     set: { settings.convertFormat = $0 }
@@ -679,61 +715,49 @@ struct ConvertInspector: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)
-            }
 
-            if settings.convertFormat.isLossy {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text(t("Calitate"))
-                            .font(.callout)
-                        Spacer()
-                        Text("\(Int((settings.convertQuality * 100).rounded()))%")
-                            .font(.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
+                if settings.convertFormat.isLossy {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text(t("Calitate"))
+                                .font(.callout)
+                            Spacer()
+                            Text("\(Int((settings.convertQuality * 100).rounded()))%")
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                        Slider(value: $settings.convertQuality, in: 0.3...1.0)
                     }
-                    Slider(value: $settings.convertQuality, in: 0.3...1.0)
                 }
-            }
 
-            Toggle(t("Auto-convert on Save & Crop"), isOn: $settings.autoConvertOnSave)
-                .toggleStyle(.checkbox)
-
-            Text(settings.autoConvertOnSave
-                 ? t("Saving or applying Crop automatically converts and replaces the original file with %@.", settings.convertFormat.shortLabel)
-                 : t("Off: saving keeps and overwrites the original format (including WebP)."))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Divider()
-
-            Button {
-                guard let doc = workspace.selected else { return }
-                if SaveService.convertAndReplace(
-                    doc: doc,
-                    to: settings.convertFormat,
-                    quality: CGFloat(settings.convertQuality)) != nil {
-                    batchStatus = t("Converted to %@.", doc.displayName)
+                Button {
+                    guard let doc = workspace.selected else { return }
+                    if SaveService.convertAndReplace(
+                        doc: doc,
+                        to: settings.convertFormat,
+                        quality: CGFloat(settings.convertQuality)) != nil {
+                        batchStatus = t("Converted to %@.", doc.displayName)
+                    }
+                } label: {
+                    Text(t("Convert current image"))
+                        .frame(maxWidth: .infinity)
                 }
-            } label: {
-                Text(t("Convert current image"))
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(workspace.selected == nil)
+                .buttonStyle(.borderedProminent)
+                .disabled(workspace.selected == nil)
 
-            Button {
-                runBatchConvert()
-            } label: {
-                Text(t("Batch convert files..."))
-                    .frame(maxWidth: .infinity)
-            }
+                Button {
+                    runBatchConvert()
+                } label: {
+                    Text(t("Batch convert files..."))
+                        .frame(maxWidth: .infinity)
+                }
 
-            Text(t("Replaces each selected original file in place with the converted format."))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+                Text(t("Replaces each selected original file in place with the converted format."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             if let batchStatus {
                 Text(batchStatus)
@@ -1597,6 +1621,10 @@ struct ResizeInspector: View {
                 .toggleStyle(.checkbox)
                 .font(.caption)
 
+            Toggle(t("AI Detail Upscale (SPAN 2×)"), isOn: $settings.useAIUpscale)
+                .toggleStyle(.checkbox)
+                .font(.caption)
+
             VStack(alignment: .leading, spacing: 2) {
                 Text(t("Inainte: %d × %d px", Int(base.width), Int(base.height)))
                     .font(.caption)
@@ -1606,7 +1634,9 @@ struct ResizeInspector: View {
                     .font(.callout)
                     .monospacedDigit()
                 if output.width > base.width + 0.5 || output.height > base.height + 0.5 {
-                    Text(t("Upscaling uses MetalFX + Contrast Adaptive Sharpening."))
+                    Text(settings.useAIUpscale
+                         ? t("Upscaling uses SPAN 2× (Natural Portrait Detail).")
+                         : t("Upscaling uses MetalFX + Contrast Adaptive Sharpening."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
