@@ -2,6 +2,47 @@
 // Copyright (c) 2026 Razvan Cremenescu
 
 import SwiftUI
+import UniformTypeIdentifiers
+
+enum AutoConvertFormat: String, CaseIterable, Identifiable {
+    case jpeg, png, heic, tiff, avif
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .jpeg: return "JPEG (.jpg)"
+        case .png:  return "PNG (.png)"
+        case .heic: return "HEIC (.heic)"
+        case .tiff: return "TIFF (.tiff)"
+        case .avif: return "AVIF (.avif)"
+        }
+    }
+
+    var shortLabel: String {
+        rawValue.uppercased()
+    }
+
+    var fileExtension: String {
+        switch self {
+        case .jpeg: return "jpg"
+        case .png:  return "png"
+        case .heic: return "heic"
+        case .tiff: return "tiff"
+        case .avif: return "avif"
+        }
+    }
+
+    var utType: UTType {
+        switch self {
+        case .jpeg: return .jpeg
+        case .png:  return .png
+        case .heic: return .heic
+        case .tiff: return .tiff
+        case .avif: return UTType("public.avif") ?? .jpeg
+        }
+    }
+}
 
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
@@ -11,8 +52,10 @@ final class AppSettings: ObservableObject {
     @AppStorage("alwaysRefitOnResize") var alwaysRefitOnResize: Bool = false
     @AppStorage("maxUndoLevels") var maxUndoLevels: Int = 50
     @AppStorage("saveMode") var saveModeRaw: String = SaveMode.flattened.rawValue
+    @AppStorage("autoConvertFormat") var autoConvertFormatRaw: String = AutoConvertFormat.jpeg.rawValue
+    @AppStorage("autoSaveAfterCrop") var autoSaveAfterCrop: Bool = true
     @AppStorage("customCropAspects") var customCropAspectsJSON: String = "[]"
-    @AppStorage("defaultCropAspect") var defaultCropAspectKey: String = CropAspect.original.storageKey
+    @AppStorage("defaultCropAspect") var defaultCropAspectKey: String = CropAspect.nineNineteen.storageKey
     @AppStorage("rememberLastCropAspect") var rememberLastCropAspect: Bool = true
 
     var initialZoomMode: InitialZoom {
@@ -26,6 +69,11 @@ final class AppSettings: ObservableObject {
     var saveMode: SaveMode {
         get { SaveMode(rawValue: saveModeRaw) ?? .flattened }
         set { saveModeRaw = newValue.rawValue }
+    }
+
+    var autoConvertFormat: AutoConvertFormat {
+        get { AutoConvertFormat(rawValue: autoConvertFormatRaw) ?? .jpeg }
+        set { autoConvertFormatRaw = newValue.rawValue }
     }
 
     var customCropAspects: [CustomAspectPreset] {

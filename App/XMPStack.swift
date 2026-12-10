@@ -341,6 +341,8 @@ enum XMPStack {
         case "heif":        candidate = UTType.heif.identifier
         case "tif", "tiff": candidate = UTType.tiff.identifier
         case "avif":        candidate = "public.avif"
+        case "gif":         candidate = UTType.gif.identifier
+        case "bmp":         candidate = UTType.bmp.identifier
         case "webp":        candidate = "org.webmproject.webp"
         default:            candidate = nil
         }

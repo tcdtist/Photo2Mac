@@ -175,6 +175,18 @@ struct SaveCommands: Commands {
             }
             .keyboardShortcut("e", modifiers: [.command, .shift])
             .disabled(workspace.selected == nil)
+
+            Menu(t("Convert to")) {
+                ForEach(AutoConvertFormat.allCases) { fmt in
+                    Button(fmt.label) {
+                        NotificationCenter.default.post(name: .photo2MacDismissPopovers, object: nil)
+                        if let doc = workspace.selected {
+                            _ = SaveService.convert(doc: doc, to: fmt)
+                        }
+                    }
+                }
+            }
+            .disabled(workspace.selected == nil)
         }
     }
 }

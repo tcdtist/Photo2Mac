@@ -316,4 +316,77 @@ final class WorkflowTests: XCTestCase {
         XCTAssertNil(ws.open(url: dir.appendingPathComponent("gone.png")))
         XCTAssertEqual(asked(), 1, "a missing file should be explained, not just beeped at")
     }
+
+    func testDefaultCropAspectIsNineNineteen() {
+        let defaults = UserDefaults.standard
+        let oldAspect = defaults.object(forKey: "defaultCropAspect")
+        let oldRemember = defaults.object(forKey: "rememberLastCropAspect")
+        defer {
+            if let oldAspect { defaults.set(oldAspect, forKey: "defaultCropAspect") }
+            else { defaults.removeObject(forKey: "defaultCropAspect") }
+            if let oldRemember { defaults.set(oldRemember, forKey: "rememberLastCropAspect") }
+            else { defaults.removeObject(forKey: "rememberLastCropAspect") }
+        }
+        defaults.removeObject(forKey: "defaultCropAspect")
+        defaults.removeObject(forKey: "rememberLastCropAspect")
+        XCTAssertEqual(AppSettings.shared.defaultCropAspect, .nineNineteen)
+        XCTAssertTrue(AppSettings.shared.rememberLastCropAspect)
+    }
+
+    func testAutoSaveAfterCropCommitsToDisk() throws {
+        let defaults = UserDefaults.standard
+        let oldAutoSave = defaults.object(forKey: "autoSaveAfterCrop")
+        let oldAspect = defaults.object(forKey: "defaultCropAspect")
+        defer {
+            if let oldAutoSave { defaults.set(oldAutoSave, forKey: "autoSaveAfterCrop") }
+            else { defaults.removeObject(forKey: "autoSaveAfterCrop") }
+            if let oldAspect { defaults.set(oldAspect, forKey: "defaultCropAspect") }
+            else { defaults.removeObject(forKey: "defaultCropAspect") }
+        }
+        defaults.removeObject(forKey: "autoSaveAfterCrop")
+        AppSettings.shared.defaultCropAspectKey = CropAspect.nineNineteen.storageKey
+
+        let (ws, _) = workspace()
+        let url = try fixture("autosave-crop.png")
+        let doc = try XCTUnwrap(ws.open(url: url))
+        ws.tool = .crop
+        waitFor("crop state") { doc.cropEdit != nil }
+        XCTAssertEqual(doc.cropEdit?.aspect, .nineNineteen)
+
+        doc.cropEdit?.rect = CGRect(x: 0, y: 0, width: 32, height: 16)
+        ws.applyTool()
+
+        XCTAssertFalse(doc.isDirty, "crop apply should auto-save and clear dirty state")
+        XCTAssertEqual(try pixelWidth(url), 32, "auto-save should write cropped width to disk")
+    }
+
+    func testWebPSaveAutoConvertsAndExplicitConvertWorks() throws {
+        // Create a dummy .webp URL backed by a valid in-memory NSImage (simulating a loaded WebP).
+        let pngURL = try fixture("sample.png")
+        let webpURL = dir.appendingPathComponent("sample.webp")
+        try FileManager.default.copyItem(at: pngURL, to: webpURL)
+        let img = try XCTUnwrap(NSImage(contentsOf: webpURL))
+        let doc = OpenImage(url: webpURL, image: img)
+        doc.stack.setCrop(CropRect(x: 0, y: 0, width: 0.5, height: 1))
+
+        let oldFormat = AppSettings.shared.autoConvertFormatRaw
+        let oldMode = AppSettings.shared.saveModeRaw
+        defer {
+            AppSettings.shared.autoConvertFormatRaw = oldFormat
+            AppSettings.shared.saveModeRaw = oldMode
+        }
+        AppSettings.shared.autoConvertFormat = .jpeg
+        AppSettings.shared.saveMode = .flattened
+
+        let savedURL = SaveService.saveInPlace(doc: doc)
+        XCTAssertEqual(savedURL, dir.appendingPathComponent("sample.jpg"))
+        XCTAssertEqual(doc.url, dir.appendingPathComponent("sample.jpg"))
+        XCTAssertFalse(doc.isDirty)
+        XCTAssertEqual(try pixelWidth(try XCTUnwrap(savedURL)), 32)
+
+        // Explicit Convert to PNG creates a new .png and retargets.
+        let convertedURL = SaveService.convert(doc: doc, to: .png)
+        XCTAssertEqual(convertedURL, dir.appendingPathComponent("sample-converted.png"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(convertedURL).path))
+    }
 }

@@ -940,6 +940,10 @@ struct AspectPicker: View {
                         settings.setDefaultCropAspect(state.aspect)
                     }
                 }
+
+            Toggle(t("Auto-save after Crop"), isOn: $settings.autoSaveAfterCrop)
+                .toggleStyle(.checkbox)
+                .font(.caption)
         }
         .onAppear {
             syncFields(from: state.aspect)
@@ -1729,6 +1733,15 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                Toggle(t("Auto-save after Crop"), isOn: $settings.autoSaveAfterCrop)
+                Picker(t("Convert WebP / read-only formats to"), selection: Binding(
+                    get: { settings.autoConvertFormat },
+                    set: { settings.autoConvertFormat = $0 }
+                )) {
+                    ForEach(AutoConvertFormat.allCases) { fmt in
+                        Text(fmt.label).tag(fmt)
+                    }
+                }
             }
             UpdatesSection()
             Section(t("Limba")) {

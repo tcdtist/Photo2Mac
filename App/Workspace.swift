@@ -448,7 +448,14 @@ final class Workspace: ObservableObject {
     /// The inspector's Apply (or Return on the canvas).
     func applyTool() {
         if let doc = selected {
-            if tool == .crop { doc.applyCropEdit() } else { doc.commitSession() }
+            if tool == .crop {
+                doc.applyCropEdit()
+                if AppSettings.shared.autoSaveAfterCrop, doc.isDirty {
+                    _ = save(doc)
+                }
+            } else {
+                doc.commitSession()
+            }
         }
         tool = .hand
     }

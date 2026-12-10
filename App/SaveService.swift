@@ -14,13 +14,57 @@ enum SaveService {
     /// Save back to the file the document was opened from (overwrite).
     /// macOS automatically captures a filesystem version via NSFileVersion
     /// so the user can recover the previous content from Finder if needed.
+    /// When the source format cannot be written by ImageIO (e.g. WebP),
+    /// converts and saves to the configured `autoConvertFormat` instead.
     @discardableResult
     static func saveInPlace(doc: OpenImage) -> URL? {
+        let mode = AppSettings.shared.saveMode
+        let sidecarOverUntouched = (mode == .sidecar && !doc.fileHasBakedEdits)
+        if !sidecarOverUntouched, XMPStack.utiType(for: doc.url) == nil {
+            return convert(doc: doc, to: AppSettings.shared.autoConvertFormat, appendSuffixIfSame: false)
+        }
         // Best-effort version snapshot before overwrite.
         _ = try? NSFileVersion.addOfItem(at: doc.url, withContentsOf: doc.url)
         guard let written = write(doc: doc, to: doc.url) else { return nil }
         doc.markSaved()
         return written.url
+    }
+
+    /// Convert and save `doc` to `format` in the same directory, retargeting
+    /// the open document to the new file.
+    @discardableResult
+    static func convert(doc: OpenImage, to format: AutoConvertFormat,
+                        appendSuffixIfSame: Bool = true) -> URL? {
+        let targetURL = convertedURL(for: doc.url,
+                                     extension: format.fileExtension,
+                                     appendSuffixIfSame: appendSuffixIfSame)
+        let mode = AppSettings.shared.saveMode == .sidecar ? .flattened : AppSettings.shared.saveMode
+        return saveAs(doc: doc, to: targetURL, mode: mode)
+    }
+
+    static func convertedURL(for sourceURL: URL, extension ext: String,
+                             appendSuffixIfSame: Bool = false) -> URL {
+        let dir = sourceURL.deletingLastPathComponent()
+        let stem = sourceURL.deletingPathExtension().lastPathComponent
+        let fm = FileManager.default
+
+        let direct = dir.appendingPathComponent("\(stem).\(ext)")
+        let samePath = direct.standardizedFileURL == sourceURL.standardizedFileURL
+        if (!samePath || !appendSuffixIfSame) && !fm.fileExists(atPath: direct.path) {
+            return direct
+        }
+        let first = dir.appendingPathComponent("\(stem)-converted.\(ext)")
+        if !fm.fileExists(atPath: first.path) {
+            return first
+        }
+        var n = 2
+        while true {
+            let candidate = dir.appendingPathComponent("\(stem)-converted-\(n).\(ext)")
+            if !fm.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+            n += 1
+        }
     }
 
     /// Show NSSavePanel with sensible defaults, then render + write XMP. The
@@ -35,7 +79,7 @@ enum SaveService {
         // Default name: <original>-edited.<ext>, JPEG by default.
         let baseName = doc.url.deletingPathExtension().lastPathComponent
         panel.nameFieldStringValue = baseName + "-edited.jpg"
-        panel.allowedContentTypes = [.jpeg, .png, .heic, .tiff]
+        panel.allowedContentTypes = [.jpeg, .png, .heic, .tiff, AutoConvertFormat.avif.utType]
         panel.directoryURL = doc.url.deletingLastPathComponent()
         guard panel.runModal() == .OK, let outURL = panel.url else { return nil }
         return saveAs(doc: doc, to: outURL)
@@ -147,7 +191,9 @@ enum SaveService {
             extraTags[SavedState.originalProperty] =
                 originalBytes.base64EncodedString()
             extraTags[SavedState.originalTypeProperty] =
-                (XMPStack.utiType(for: doc.url) as String?) ?? ""
+                (XMPStack.utiType(for: doc.url) as String?)
+                ?? UTType(filenameExtension: doc.url.pathExtension)?.identifier
+                ?? ""
             extraTags[SavedState.originalHashProperty] =
                 SavedState.sha256Hex(originalBytes)
         }
@@ -224,13 +270,14 @@ enum SaveService {
 /// Format, quality and size controls under the export panel.
 private final class ExportAccessory: NSObject {
     enum Format: Int, CaseIterable {
-        case jpeg, png, heic, tiff
+        case jpeg, png, heic, tiff, avif
         var type: UTType {
             switch self {
             case .jpeg: return .jpeg
             case .png: return .png
             case .heic: return .heic
             case .tiff: return .tiff
+            case .avif: return AutoConvertFormat.avif.utType
             }
         }
         var label: String {
@@ -239,9 +286,10 @@ private final class ExportAccessory: NSObject {
             case .png: return "PNG"
             case .heic: return "HEIC"
             case .tiff: return "TIFF"
+            case .avif: return "AVIF"
             }
         }
-        var isLossy: Bool { self == .jpeg || self == .heic }
+        var isLossy: Bool { self == .jpeg || self == .heic || self == .avif }
     }
 
     let view: NSView
