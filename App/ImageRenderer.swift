@@ -124,9 +124,9 @@ public enum ImageRenderer {
         return ci
     }
 
-    /// Resample to `target` pixels. When upscaling, runs SPAN 2× CoreML
-    /// neural super-resolution (if enabled and bundled) followed by MetalFX/Lanczos
-    /// to reach the exact target dimensions cleanly.
+    /// Resample to `target` pixels. When upscaling, uses MetalFX + CAS as the
+    /// baseline and optionally blends in RealPLKSR 4× neural detail (`usePhotoDetailAI`)
+    /// using `aiUpscaleBlend`.
     static func resize(_ image: CIImage, to target: CGSize) -> CIImage {
         let src = image.extent
         guard src.width > 0, src.height > 0,
@@ -135,31 +135,53 @@ public enum ImageRenderer {
 
         let isUpscale = target.width > src.width + 0.5 || target.height > src.height + 0.5
         if isUpscale {
-            let useAI = UserDefaults.standard.object(forKey: "useAIUpscale") as? Bool ?? true
-            if useAI, let span2x = SpanUpscaler.upscale2x(image, context: sharedContext) {
-                let s2 = span2x.extent.size
-                if abs(s2.width - target.width) <= 0.5 && abs(s2.height - target.height) <= 0.5 {
-                    return span2x
-                }
-                if target.width > s2.width + 0.5 || target.height > s2.height + 0.5,
-                   let fx = upscaleWithMetalFX(span2x, to: target) {
-                    return fx
-                }
-                return lanczosResize(span2x, to: target)
-            }
+            let baseline: CIImage
             if let fx = upscaleWithMetalFX(image, to: target) {
-                return fx
+                baseline = fx
+            } else {
+                let lanczos = lanczosResize(image, to: target)
+                let sharpen = CIFilter.sharpenLuminance()
+                sharpen.inputImage = lanczos
+                sharpen.sharpness = 0.35
+                baseline = sharpen.outputImage?.cropped(to: CGRect(origin: .zero, size: target)) ?? lanczos
             }
+
+            let useAI = UserDefaults.standard.bool(forKey: "usePhotoDetailAI")
+            if useAI, let ai4x = RealPLKSRUpscaler.upscale4x(image, context: sharedContext) {
+                let aiTarget = resampleUpscaled(ai4x, to: target)
+                let storedBlend = UserDefaults.standard.object(forKey: "aiUpscaleBlend") as? Double ?? 0.75
+                let blend = Float(min(max(storedBlend, 0.0), 1.0))
+                if blend <= 0.001 {
+                    return baseline
+                }
+                if blend >= 0.999 {
+                    return aiTarget
+                }
+                let dissolve = CIFilter.dissolveTransition()
+                dissolve.inputImage = baseline
+                dissolve.targetImage = aiTarget
+                dissolve.time = blend
+                if let blended = dissolve.outputImage?.cropped(to: CGRect(origin: .zero, size: target)) {
+                    return blended
+                }
+                return aiTarget
+            }
+            return baseline
         }
 
-        let lanczos = lanczosResize(image, to: target)
-        if isUpscale {
-            let sharpen = CIFilter.sharpenLuminance()
-            sharpen.inputImage = lanczos
-            sharpen.sharpness = 0.35
-            return sharpen.outputImage?.cropped(to: CGRect(origin: .zero, size: target)) ?? lanczos
+        return lanczosResize(image, to: target)
+    }
+
+    private static func resampleUpscaled(_ image: CIImage, to target: CGSize) -> CIImage {
+        let sz = image.extent.size
+        if abs(sz.width - target.width) <= 0.5 && abs(sz.height - target.height) <= 0.5 {
+            return image
         }
-        return lanczos
+        if target.width > sz.width + 0.5 || target.height > sz.height + 0.5,
+           let fx = upscaleWithMetalFX(image, to: target) {
+            return fx
+        }
+        return lanczosResize(image, to: target)
     }
 
     private static func lanczosResize(_ image: CIImage, to target: CGSize) -> CIImage {

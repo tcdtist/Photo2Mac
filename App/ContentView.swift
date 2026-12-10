@@ -1621,9 +1621,30 @@ struct ResizeInspector: View {
                 .toggleStyle(.checkbox)
                 .font(.caption)
 
-            Toggle(t("AI Detail Upscale (SPAN 2×)"), isOn: $settings.useAIUpscale)
+            Toggle(t("AI Photo Detail (RealPLKSR)"), isOn: $settings.usePhotoDetailAI)
                 .toggleStyle(.checkbox)
                 .font(.caption)
+                .onChange(of: settings.usePhotoDetailAI) { _, _ in
+                    if doc.stack.resize != nil { doc.rerender() }
+                }
+
+            if settings.usePhotoDetailAI {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(t("Natural Mix"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(Int((settings.aiUpscaleBlend * 100).rounded()))%")
+                            .font(.caption.monospacedDigit())
+                    }
+                    Slider(value: $settings.aiUpscaleBlend, in: 0.0...1.0, step: 0.05)
+                        .controlSize(.small)
+                        .onChange(of: settings.aiUpscaleBlend) { _, _ in
+                            if doc.stack.resize != nil { doc.rerender() }
+                        }
+                }
+            }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(t("Inainte: %d × %d px", Int(base.width), Int(base.height)))
@@ -1634,8 +1655,9 @@ struct ResizeInspector: View {
                     .font(.callout)
                     .monospacedDigit()
                 if output.width > base.width + 0.5 || output.height > base.height + 0.5 {
-                    Text(settings.useAIUpscale
-                         ? t("Upscaling uses SPAN 2× (Natural Portrait Detail).")
+                    Text(settings.usePhotoDetailAI
+                         ? t("Upscaling blends MetalFX + CAS with RealPLKSR 4× detail (%d%%).",
+                             Int((settings.aiUpscaleBlend * 100).rounded()))
                          : t("Upscaling uses MetalFX + Contrast Adaptive Sharpening."))
                         .font(.caption)
                         .foregroundStyle(.secondary)

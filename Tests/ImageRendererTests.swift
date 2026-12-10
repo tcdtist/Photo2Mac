@@ -154,13 +154,26 @@ final class ImageRendererTests: XCTestCase {
         XCTAssertEqual(px.alphaComponent, 0.5, accuracy: 0.08)
     }
 
-    func testSpanUpscaleAvailableAndPreservesDimensions() throws {
-        try XCTSkipUnless(SpanUpscaler.isAvailable, "SPAN2x.mlmodelc not in test bundle")
+    func testRealPLKSRUpscaleAndNaturalMixBlend() throws {
+        try XCTSkipUnless(RealPLKSRUpscaler.isAvailable, "RealPLKSR4x.mlmodelc not in test bundle")
         let img = solidImage(width: 64, height: 32, color: .systemBlue)
         let ci = try XCTUnwrap(ImageRenderer.makeCIImage(from: img))
-        let out = try XCTUnwrap(SpanUpscaler.upscale2x(ci, context: ImageRenderer.sharedContext))
-        XCTAssertEqual(Int(out.extent.width.rounded()), 128)
-        XCTAssertEqual(Int(out.extent.height.rounded()), 64)
+        let out = try XCTUnwrap(RealPLKSRUpscaler.upscale4x(ci, context: ImageRenderer.sharedContext))
+        XCTAssertEqual(Int(out.extent.width.rounded()), 256)
+        XCTAssertEqual(Int(out.extent.height.rounded()), 128)
+
+        let defaults = UserDefaults.standard
+        let oldAI = defaults.object(forKey: "usePhotoDetailAI")
+        let oldBlend = defaults.object(forKey: "aiUpscaleBlend")
+        defer {
+            if let oldAI { defaults.set(oldAI, forKey: "usePhotoDetailAI") } else { defaults.removeObject(forKey: "usePhotoDetailAI") }
+            if let oldBlend { defaults.set(oldBlend, forKey: "aiUpscaleBlend") } else { defaults.removeObject(forKey: "aiUpscaleBlend") }
+        }
+        defaults.set(true, forKey: "usePhotoDetailAI")
+        defaults.set(0.75, forKey: "aiUpscaleBlend")
+        let blended = ImageRenderer.resize(ci, to: CGSize(width: 128, height: 64))
+        XCTAssertEqual(Int(blended.extent.width.rounded()), 128)
+        XCTAssertEqual(Int(blended.extent.height.rounded()), 64)
     }
 
     // MARK: - Equatable
