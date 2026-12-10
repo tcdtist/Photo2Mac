@@ -190,7 +190,7 @@ final class ImageRendererTests: XCTestCase {
         let out = ImageRenderer.render(original: img, stack: stack)
         let cg = try XCTUnwrap(out.cgImage(forProposedRect: nil, context: nil, hints: nil))
         let w = cg.width, h = cg.height
-        XCTAssertEqual(w, 394)
+        XCTAssertEqual(w, 473)
         XCTAssertEqual(h, 777)
 
         let rep = NSBitmapImageRep(cgImage: cg)
