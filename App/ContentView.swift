@@ -1572,11 +1572,24 @@ struct ResizeInspector: View {
                 Text(t("Latura lunga"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                HStack(spacing: 6) {
-                    ForEach([1920, 1200, 800], id: \.self) { n in
-                        Button("\(n)") { setLongEdge(n) }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 70), spacing: 6)], alignment: .leading, spacing: 6) {
+                    ForEach([(800, "800"), (1200, "1200"), (1920, "1920"), (2560, "2K (2560)"), (3840, "4K (3840)")], id: \.0) { n, label in
+                        Button(label) { setLongEdge(n) }
                     }
                 }
+                .controlSize(.small)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(t("Upscale factor"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    ForEach([2, 3, 4], id: \.self) { factor in
+                        Button("\(factor)×") { setPercent(Double(factor * 100)) }
+                    }
+                }
+                .controlSize(.small)
             }
 
             VStack(alignment: .leading, spacing: 2) {
@@ -1588,9 +1601,9 @@ struct ResizeInspector: View {
                     .font(.callout)
                     .monospacedDigit()
                 if output.width > base.width + 0.5 || output.height > base.height + 0.5 {
-                    Text(t("Marire: imaginea poate iesi mai putin clara."))
+                    Text(t("Upscaling uses MetalFX Spatial Sharpening."))
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(.secondary)
                 }
                 if doc.stack.resize?.keepsAspect == true {
                     Text(t("Imaginea incape in %d × %d px; o decupare facuta ulterior nu o deformeaza.",

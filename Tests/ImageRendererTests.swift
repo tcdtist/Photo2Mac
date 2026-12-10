@@ -139,6 +139,21 @@ final class ImageRendererTests: XCTestCase {
         XCTAssertEqual(dims.h, 100)
     }
 
+    func testUpscale2xProducesExpectedDimensionsAndPreservesAlpha() throws {
+        let img = solidImage(width: 64, height: 32, color: NSColor(red: 0, green: 0.8, blue: 0.2, alpha: 0.5))
+        var stack = EditStack()
+        stack.resize = ResizeSpec(width: 128, height: 64, keepsAspect: true)
+        let out = ImageRenderer.render(original: img, stack: stack)
+        let dims = try XCTUnwrap(pixelDimensions(out))
+        XCTAssertEqual(dims.w, 128)
+        XCTAssertEqual(dims.h, 64)
+
+        let cg = try XCTUnwrap(out.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let rep = NSBitmapImageRep(cgImage: cg)
+        let px = try XCTUnwrap(rep.colorAt(x: 64, y: 32)?.usingColorSpace(.deviceRGB))
+        XCTAssertEqual(px.alphaComponent, 0.5, accuracy: 0.08)
+    }
+
     // MARK: - Equatable
 
     // MARK: - Histogram

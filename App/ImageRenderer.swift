@@ -5,14 +5,20 @@ import AppKit
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import Metal
+#if canImport(MetalFX)
+import MetalFX
+#endif
 
 /// Pure renderer: original NSImage + EditStack -> displayable NSImage.
 /// No state besides a shared CIContext. Safe to call on background threads.
 public enum ImageRenderer {
 
+    private static let sharedDevice: MTLDevice? = MTLCreateSystemDefaultDevice()
+    private static let sharedCommandQueue: MTLCommandQueue? = sharedDevice?.makeCommandQueue()
+
     public static let sharedContext: CIContext = {
         // GPU-backed when available.
-        if let dev = MTLCreateSystemDefaultDevice() {
+        if let dev = sharedDevice {
             return CIContext(mtlDevice: dev)
         }
         return CIContext(options: nil)
@@ -87,12 +93,32 @@ public enum ImageRenderer {
         return ci
     }
 
-    /// Lanczos resample to exactly `target` pixels.
+    /// Resample to `target` pixels. Uses MetalFX Spatial Scaler when upscaling
+    /// on supported Apple Silicon GPUs (with Lanczos alpha preservation and
+    /// Lanczos fallback on downscale or unsupported hardware).
     static func resize(_ image: CIImage, to target: CGSize) -> CIImage {
         let src = image.extent
         guard src.width > 0, src.height > 0,
               abs(src.width - target.width) > 0.5 || abs(src.height - target.height) > 0.5
         else { return image }
+
+        let isUpscale = target.width > src.width + 0.5 || target.height > src.height + 0.5
+        if isUpscale, let fx = upscaleWithMetalFX(image, to: target) {
+            return fx
+        }
+
+        let lanczos = lanczosResize(image, to: target)
+        if isUpscale {
+            let sharpen = CIFilter.sharpenLuminance()
+            sharpen.inputImage = lanczos
+            sharpen.sharpness = 0.35
+            return sharpen.outputImage?.cropped(to: CGRect(origin: .zero, size: target)) ?? lanczos
+        }
+        return lanczos
+    }
+
+    private static func lanczosResize(_ image: CIImage, to target: CGSize) -> CIImage {
+        let src = image.extent
         let sy = target.height / src.height
         let sx = target.width / src.width
         let f = CIFilter.lanczosScaleTransform()
@@ -103,6 +129,91 @@ public enum ImageRenderer {
         f.aspectRatio = Float(sx / sy)
         guard let out = f.outputImage else { return image }
         return out.cropped(to: CGRect(origin: .zero, size: target))
+    }
+
+    private static func upscaleWithMetalFX(_ image: CIImage, to target: CGSize) -> CIImage? {
+        #if canImport(MetalFX)
+        guard let dev = sharedDevice,
+              let queue = sharedCommandQueue,
+              MTLFXSpatialScalerDescriptor.supportsDevice(dev) else {
+            return nil
+        }
+
+        let src = image.extent
+        let inW = Int(src.width.rounded())
+        let inH = Int(src.height.rounded())
+        let outW = Int(target.width.rounded())
+        let outH = Int(target.height.rounded())
+        guard inW > 0, inH > 0,
+              outW >= inW, outH >= inH,
+              outW > inW || outH > inH,
+              outW <= 16384, outH <= 16384 else {
+            return nil
+        }
+
+        let normalized = (src.origin == .zero)
+            ? image
+            : image.transformed(by: CGAffineTransform(translationX: -src.origin.x, y: -src.origin.y))
+
+        let inDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba8Unorm, width: inW, height: inH, mipmapped: false)
+        inDesc.usage = [.shaderRead, .shaderWrite, .renderTarget]
+        inDesc.storageMode = .private
+
+        let outDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba8Unorm, width: outW, height: outH, mipmapped: false)
+        outDesc.usage = [.shaderRead, .shaderWrite, .renderTarget]
+        outDesc.storageMode = .private
+
+        guard let inTex = dev.makeTexture(descriptor: inDesc),
+              let outTex = dev.makeTexture(descriptor: outDesc),
+              let cmd = queue.makeCommandBuffer() else {
+            return nil
+        }
+
+        let scalerDesc = MTLFXSpatialScalerDescriptor()
+        scalerDesc.inputWidth = inW
+        scalerDesc.inputHeight = inH
+        scalerDesc.outputWidth = outW
+        scalerDesc.outputHeight = outH
+        scalerDesc.colorTextureFormat = .rgba8Unorm
+        scalerDesc.outputTextureFormat = .rgba8Unorm
+        scalerDesc.colorProcessingMode = .perceptual
+        guard let scaler = scalerDesc.makeSpatialScaler(device: dev) else {
+            return nil
+        }
+
+        let cs = (normalized.colorSpace?.model == .rgb ? normalized.colorSpace : nil)
+            ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        sharedContext.render(normalized.unpremultiplyingAlpha(), to: inTex, commandBuffer: cmd,
+                             bounds: CGRect(x: 0, y: 0, width: inW, height: inH),
+                             colorSpace: cs)
+        scaler.colorTexture = inTex
+        scaler.outputTexture = outTex
+        scaler.inputContentWidth = inW
+        scaler.inputContentHeight = inH
+        scaler.encode(commandBuffer: cmd)
+        cmd.commit()
+        cmd.waitUntilCompleted()
+        guard cmd.status == .completed else { return nil }
+
+        guard let rgbUpscaled = CIImage(mtlTexture: outTex, options: [.colorSpace: cs]) else {
+            return nil
+        }
+        // Preserve original alpha via Lanczos mask because MetalFX writes opaque alpha (1.0).
+        let scaledMask = lanczosResize(normalized, to: CGSize(width: outW, height: outH))
+        let blend = CIFilter.blendWithAlphaMask()
+        blend.inputImage = rgbUpscaled
+        blend.backgroundImage = CIImage(color: .clear)
+            .cropped(to: CGRect(x: 0, y: 0, width: outW, height: outH))
+        blend.maskImage = scaledMask
+        if let composed = blend.outputImage {
+            return composed.cropped(to: CGRect(x: 0, y: 0, width: outW, height: outH))
+        }
+        return rgbUpscaled.cropped(to: CGRect(x: 0, y: 0, width: outW, height: outH))
+        #else
+        return nil
+        #endif
     }
 
     /// Render `ci` into a CGImage in the source's colour space when that is an
