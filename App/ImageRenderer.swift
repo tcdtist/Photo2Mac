@@ -103,12 +103,18 @@ public enum ImageRenderer {
             // (ImageCanvasView: isFlipped = true). A CIImage built from a
             // CGImage has its origin at the BOTTOM, so y must be flipped here
             // or every off-centre crop keeps the mirrored band.
-            let r = CGRect(
-                x: c.x * ci.extent.width,
-                y: (1.0 - c.y - c.height) * ci.extent.height,
-                width: c.width * ci.extent.width,
-                height: c.height * ci.extent.height
-            )
+            //
+            // Snap crop bounds to integer pixel coordinates within ci.extent so
+            // createCGImage (which expands fractional extents via .integral)
+            // never leaves partial-alpha / white fringe pixels along top & right.
+            let ext = ci.extent
+            let limitW = max(1.0, floor(ext.width + 1e-6))
+            let limitH = max(1.0, floor(ext.height + 1e-6))
+            let targetW = max(1.0, min(limitW, (c.width * ext.width).rounded()))
+            let targetH = max(1.0, min(limitH, (c.height * ext.height).rounded()))
+            let dx = max(0.0, min(limitW - targetW, (c.x * ext.width).rounded()))
+            let dy = max(0.0, min(limitH - targetH, ((1.0 - c.y - c.height) * ext.height).rounded()))
+            let r = CGRect(x: ext.minX + dx, y: ext.minY + dy, width: targetW, height: targetH)
             ci = ci.cropped(to: r)
                    .transformed(by: CGAffineTransform(translationX: -r.origin.x, y: -r.origin.y))
         }

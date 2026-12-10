@@ -176,6 +176,39 @@ final class ImageRendererTests: XCTestCase {
         XCTAssertEqual(Int(blended.extent.height.rounded()), 64)
     }
 
+    func testFractionalCropProducesOpaqueEdgesWithoutWhiteFringe() throws {
+        // Dark solid 1200x999 image cropped with non-integer coordinates (like 9:19).
+        let img = solidImage(width: 1200, height: 999, color: NSColor(srgbRed: 0.08, green: 0.16, blue: 0.31, alpha: 1))
+        var stack = EditStack()
+        stack.setCrop(CropRect(
+            x: 0.1234,
+            y: 0.1111,
+            width: 9.0 / 19.0 * (999.0 / 1200.0),
+            height: 0.7777
+        ))
+
+        let out = ImageRenderer.render(original: img, stack: stack)
+        let cg = try XCTUnwrap(out.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let w = cg.width, h = cg.height
+        XCTAssertEqual(w, 394)
+        XCTAssertEqual(h, 777)
+
+        let rep = NSBitmapImageRep(cgImage: cg)
+        let edges: [(String, Int, Int)] = [
+            ("top", w / 2, 0),
+            ("bottom", w / 2, h - 1),
+            ("left", 0, h / 2),
+            ("right", w - 1, h / 2),
+            ("topRight", w - 1, 0),
+        ]
+        for (name, x, y) in edges {
+            let c = try XCTUnwrap(rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+            XCTAssertEqual(c.alphaComponent, 1.0, accuracy: 0.005, "\(name) alpha should be 1.0")
+            XCTAssertLessThan(c.redComponent, 0.2, "\(name) should not have white fringe")
+            XCTAssertLessThan(c.blueComponent, 0.45, "\(name) blue should match dark source")
+        }
+    }
+
     // MARK: - Equatable
 
     // MARK: - Histogram
