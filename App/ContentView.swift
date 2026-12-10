@@ -1053,7 +1053,7 @@ struct AspectPicker: View {
                     }
                 }
 
-            Toggle(t("Auto-save after Crop"), isOn: $settings.autoSaveAfterCrop)
+            Toggle(t("Auto-save after Crop & Resize"), isOn: $settings.autoSaveAfterCrop)
                 .toggleStyle(.checkbox)
                 .font(.caption)
         }
@@ -1477,6 +1477,7 @@ struct TuneInspector: View {
 struct ResizeInspector: View {
     @EnvironmentObject var workspace: Workspace
     @ObservedObject var doc: OpenImage
+    @ObservedObject private var settings = AppSettings.shared
     @State private var usePercent = false
 
     private static let pixelFormatter: NumberFormatter = {
@@ -1572,8 +1573,8 @@ struct ResizeInspector: View {
                 Text(t("Latura lunga"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 70), spacing: 6)], alignment: .leading, spacing: 6) {
-                    ForEach([(800, "800"), (1200, "1200"), (1920, "1920"), (2560, "2K (2560)"), (3840, "4K (3840)")], id: \.0) { n, label in
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 6)], alignment: .leading, spacing: 6) {
+                    ForEach([(1200, "1200"), (1920, "1920"), (2560, "2K (2560)"), (3840, "4K (3840)")], id: \.0) { n, label in
                         Button(label) { setLongEdge(n) }
                     }
                 }
@@ -1592,6 +1593,10 @@ struct ResizeInspector: View {
                 .controlSize(.small)
             }
 
+            Toggle(t("Auto-save after Crop & Resize"), isOn: $settings.autoSaveAfterCrop)
+                .toggleStyle(.checkbox)
+                .font(.caption)
+
             VStack(alignment: .leading, spacing: 2) {
                 Text(t("Inainte: %d × %d px", Int(base.width), Int(base.height)))
                     .font(.caption)
@@ -1601,7 +1606,7 @@ struct ResizeInspector: View {
                     .font(.callout)
                     .monospacedDigit()
                 if output.width > base.width + 0.5 || output.height > base.height + 0.5 {
-                    Text(t("Upscaling uses MetalFX Spatial Sharpening."))
+                    Text(t("Upscaling uses MetalFX + Contrast Adaptive Sharpening."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -1858,7 +1863,7 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Toggle(t("Auto-save after Crop"), isOn: $settings.autoSaveAfterCrop)
+                Toggle(t("Auto-save after Crop & Resize"), isOn: $settings.autoSaveAfterCrop)
                 Toggle(t("Auto-convert on Save & Crop"), isOn: $settings.autoConvertOnSave)
                 Picker(t("Convert target format"), selection: Binding(
                     get: { settings.convertFormat },

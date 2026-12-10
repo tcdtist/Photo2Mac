@@ -360,6 +360,26 @@ final class WorkflowTests: XCTestCase {
         XCTAssertEqual(try pixelWidth(url), 32, "auto-save should write cropped width to disk")
     }
 
+    func testAutoSaveAfterResizeCommitsToDisk() throws {
+        let defaults = UserDefaults.standard
+        let oldAutoSave = defaults.object(forKey: "autoSaveAfterCrop")
+        defer {
+            if let oldAutoSave { defaults.set(oldAutoSave, forKey: "autoSaveAfterCrop") }
+            else { defaults.removeObject(forKey: "autoSaveAfterCrop") }
+        }
+        defaults.removeObject(forKey: "autoSaveAfterCrop")
+
+        let (ws, _) = workspace()
+        let url = try fixture("autosave-resize.png")
+        let doc = try XCTUnwrap(ws.open(url: url))
+        ws.tool = .resize
+        doc.stack.resize = ResizeSpec(width: 128, height: 64, keepsAspect: true)
+        ws.applyTool()
+
+        XCTAssertFalse(doc.isDirty, "resize apply should auto-save and clear dirty state")
+        XCTAssertEqual(try pixelWidth(url), 128, "auto-save should write resized width to disk")
+    }
+
     func testWebPSaveInPlaceAndExplicitConvertReplacesOriginal() throws {
         let pngURL = try fixture("sample.png")
         let webpURL = dir.appendingPathComponent("sample.webp")

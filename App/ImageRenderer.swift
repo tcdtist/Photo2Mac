@@ -15,6 +15,37 @@ public enum ImageRenderer {
 
     private static let sharedDevice: MTLDevice? = MTLCreateSystemDefaultDevice()
     private static let sharedCommandQueue: MTLCommandQueue? = sharedDevice?.makeCommandQueue()
+    private static let casPipeline: MTLComputePipelineState? = {
+        guard let dev = sharedDevice else { return nil }
+        let source = """
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void casSharpen(texture2d<half, access::sample> inTex [[texture(0)]],
+                               texture2d<half, access::write> outTex [[texture(1)]],
+                               constant float &sharpness [[buffer(0)]],
+                               uint2 gid [[thread_position_in_grid]]) {
+            if (gid.x >= outTex.get_width() || gid.y >= outTex.get_height()) return;
+            constexpr sampler s(coord::pixel, address::clamp_to_edge, filter::nearest);
+            float2 p = float2(gid) + 0.5;
+            half4 c = inTex.sample(s, p);
+            half3 n  = inTex.sample(s, p + float2(0, -1)).rgb;
+            half3 s0 = inTex.sample(s, p + float2(0,  1)).rgb;
+            half3 w  = inTex.sample(s, p + float2(-1, 0)).rgb;
+            half3 e  = inTex.sample(s, p + float2( 1, 0)).rgb;
+            half3 minRGB = min(c.rgb, min(min(n, s0), min(w, e)));
+            half3 maxRGB = max(c.rgb, max(max(n, s0), max(w, e)));
+            half3 invMax = 1.0h / max(maxRGB, half3(1e-5h));
+            half3 amp = sqrt(clamp(min(minRGB, 1.0h - maxRGB) * invMax, half3(0.0h), half3(1.0h)));
+            half peak = -1.0h / mix(8.0h, 5.0h, half(clamp(sharpness, 0.0, 1.0)));
+            half3 weight = amp * peak;
+            half3 outRGB = clamp((c.rgb + (n + s0 + w + e) * weight) / (1.0h + 4.0h * weight), half3(0.0h), half3(1.0h));
+            outTex.write(half4(outRGB, c.a), gid);
+        }
+        """
+        guard let lib = try? dev.makeLibrary(source: source, options: nil),
+              let fn = lib.makeFunction(name: "casSharpen") else { return nil }
+        return try? dev.makeComputePipelineState(function: fn)
+    }()
 
     public static let sharedContext: CIContext = {
         // GPU-backed when available.
@@ -196,11 +227,30 @@ public enum ImageRenderer {
         scaler.inputContentWidth = inW
         scaler.inputContentHeight = inH
         scaler.encode(commandBuffer: cmd)
+
+        var finalTex = outTex
+        if let casPipe = casPipeline,
+           let sharpTex = dev.makeTexture(descriptor: outDesc),
+           let enc = cmd.makeComputeCommandEncoder() {
+            var sharpness: Float = 0.65
+            enc.setComputePipelineState(casPipe)
+            enc.setTexture(outTex, index: 0)
+            enc.setTexture(sharpTex, index: 1)
+            enc.setBytes(&sharpness, length: MemoryLayout<Float>.size, index: 0)
+            let tgW = max(1, min(16, casPipe.threadExecutionWidth))
+            let tgH = max(1, min(16, casPipe.maxTotalThreadsPerThreadgroup / tgW))
+            let threadsPerGroup = MTLSize(width: tgW, height: tgH, depth: 1)
+            let grid = MTLSize(width: outW, height: outH, depth: 1)
+            enc.dispatchThreads(grid, threadsPerThreadgroup: threadsPerGroup)
+            enc.endEncoding()
+            finalTex = sharpTex
+        }
+
         cmd.commit()
         cmd.waitUntilCompleted()
         guard cmd.status == .completed else { return nil }
 
-        guard let rgbUpscaled = CIImage(mtlTexture: outTex, options: [.colorSpace: cs]) else {
+        guard let rgbUpscaled = CIImage(mtlTexture: finalTex, options: [.colorSpace: cs]) else {
             return nil
         }
         // Preserve original alpha via Lanczos mask because MetalFX writes opaque alpha (1.0).
