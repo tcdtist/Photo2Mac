@@ -6,12 +6,125 @@ import CoreGraphics
 import AppKit
 import CoreImage
 
-enum CropAspect: String, CaseIterable, Identifiable {
+struct CustomAspectPreset: Codable, Hashable, Identifiable {
+    let width: Double
+    let height: Double
+
+    var id: String { storageKey }
+
+    var label: String {
+        "\(CropAspect.formatDimension(width)):\(CropAspect.formatDimension(height))"
+    }
+
+    var storageKey: String {
+        "custom:\(CropAspect.formatDimension(width)):\(CropAspect.formatDimension(height))"
+    }
+
+    var cropAspect: CropAspect {
+        .custom(width: width, height: height)
+    }
+}
+
+enum CropAspect: Hashable, Identifiable {
     // Order matters: this is the order shown in the picker.
     case original, square, fourThree, threeFour, threeTwo, twoThree
-    case sixteenNine, nineSixteen, nineNineteen, free
+    case sixteenNine, nineSixteen, nineNineteen
+    case custom(width: Double, height: Double)
+    case free
 
-    var id: String { rawValue }
+    static let builtInCases: [CropAspect] = [
+        .original, .square, .fourThree, .threeFour, .threeTwo, .twoThree,
+        .sixteenNine, .nineSixteen, .nineNineteen, .free
+    ]
+
+    var id: String { storageKey }
+
+    var storageKey: String {
+        switch self {
+        case .original: return "original"
+        case .square: return "square"
+        case .fourThree: return "fourThree"
+        case .threeFour: return "threeFour"
+        case .threeTwo: return "threeTwo"
+        case .twoThree: return "twoThree"
+        case .sixteenNine: return "sixteenNine"
+        case .nineSixteen: return "nineSixteen"
+        case .nineNineteen: return "nineNineteen"
+        case .custom(let w, let h):
+            return "custom:\(Self.formatDimension(w)):\(Self.formatDimension(h))"
+        case .free: return "free"
+        }
+    }
+
+    init?(storageKey: String) {
+        switch storageKey {
+        case "original": self = .original
+        case "square": self = .square
+        case "fourThree": self = .fourThree
+        case "threeFour": self = .threeFour
+        case "threeTwo": self = .threeTwo
+        case "twoThree": self = .twoThree
+        case "sixteenNine": self = .sixteenNine
+        case "nineSixteen": self = .nineSixteen
+        case "nineNineteen": self = .nineNineteen
+        case "free": self = .free
+        default:
+            let parts = storageKey.split(separator: ":")
+            guard parts.count == 3, parts[0] == "custom",
+                  let w = Double(parts[1]), let h = Double(parts[2]),
+                  w > 0, h > 0, w.isFinite, h.isFinite else {
+                return nil
+            }
+            self = .fromDimensions(width: w, height: h) ?? .custom(width: w, height: h)
+        }
+    }
+
+    static func formatDimension(_ value: Double) -> String {
+        let rounded = (value * 1000).rounded() / 1000
+        if abs(rounded.rounded() - rounded) < 0.0001 {
+            return String(Int(rounded.rounded()))
+        }
+        var s = String(format: "%.3f", rounded)
+        while s.contains(".") && (s.hasSuffix("0") || s.hasSuffix(".")) {
+            s.removeLast()
+        }
+        return s
+    }
+
+    /// Returns a built-in case when dimensions match one exactly, or `.custom`.
+    static func fromDimensions(width: Double, height: Double) -> CropAspect? {
+        guard width > 0, height > 0, width.isFinite, height.isFinite else { return nil }
+        let w = (width * 1000).rounded() / 1000
+        let h = (height * 1000).rounded() / 1000
+        let key = "\(formatDimension(w)):\(formatDimension(h))"
+        switch key {
+        case "1:1": return .square
+        case "4:3": return .fourThree
+        case "3:4": return .threeFour
+        case "3:2": return .threeTwo
+        case "2:3": return .twoThree
+        case "16:9": return .sixteenNine
+        case "9:16": return .nineSixteen
+        case "9:19": return .nineNineteen
+        default: return .custom(width: w, height: h)
+        }
+    }
+
+    /// Width / height dimension pair for numeric presets and custom ratios.
+    var dimensions: (width: Double, height: Double)? {
+        switch self {
+        case .original, .free: return nil
+        case .square: return (1, 1)
+        case .fourThree: return (4, 3)
+        case .threeFour: return (3, 4)
+        case .threeTwo: return (3, 2)
+        case .twoThree: return (2, 3)
+        case .sixteenNine: return (16, 9)
+        case .nineSixteen: return (9, 16)
+        case .nineNineteen: return (9, 19)
+        case .custom(let w, let h): return (w, h)
+        }
+    }
 
     var label: String {
         switch self {
@@ -25,6 +138,8 @@ enum CropAspect: String, CaseIterable, Identifiable {
         case .sixteenNine: return "16:9"
         case .nineSixteen: return "9:16"
         case .nineNineteen: return "9:19"
+        case .custom(let w, let h):
+            return "\(Self.formatDimension(w)):\(Self.formatDimension(h))"
         }
     }
 
@@ -42,6 +157,7 @@ enum CropAspect: String, CaseIterable, Identifiable {
         case .sixteenNine: return 16.0 / 9.0
         case .nineSixteen: return 9.0 / 16.0
         case .nineNineteen: return 9.0 / 19.0
+        case .custom(let w, let h): return (w > 0 && h > 0) ? CGFloat(w / h) : nil
         }
     }
 }

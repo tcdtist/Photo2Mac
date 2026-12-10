@@ -11,6 +11,9 @@ final class AppSettings: ObservableObject {
     @AppStorage("alwaysRefitOnResize") var alwaysRefitOnResize: Bool = false
     @AppStorage("maxUndoLevels") var maxUndoLevels: Int = 50
     @AppStorage("saveMode") var saveModeRaw: String = SaveMode.flattened.rawValue
+    @AppStorage("customCropAspects") var customCropAspectsJSON: String = "[]"
+    @AppStorage("defaultCropAspect") var defaultCropAspectKey: String = CropAspect.original.storageKey
+    @AppStorage("rememberLastCropAspect") var rememberLastCropAspect: Bool = true
 
     var initialZoomMode: InitialZoom {
         get { InitialZoom(rawValue: initialZoomModeRaw) ?? .fit }
@@ -23,5 +26,50 @@ final class AppSettings: ObservableObject {
     var saveMode: SaveMode {
         get { SaveMode(rawValue: saveModeRaw) ?? .flattened }
         set { saveModeRaw = newValue.rawValue }
+    }
+
+    var customCropAspects: [CustomAspectPreset] {
+        guard let data = customCropAspectsJSON.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([CustomAspectPreset].self, from: data) else {
+            return []
+        }
+        return decoded
+    }
+
+    var defaultCropAspect: CropAspect {
+        CropAspect(storageKey: defaultCropAspectKey) ?? .original
+    }
+
+    func setDefaultCropAspect(_ aspect: CropAspect) {
+        defaultCropAspectKey = aspect.storageKey
+    }
+
+    @discardableResult
+    func saveCustomCropAspect(width: Double, height: Double) -> CropAspect? {
+        guard let resolved = CropAspect.fromDimensions(width: width, height: height) else { return nil }
+        if case .custom(let w, let h) = resolved {
+            let preset = CustomAspectPreset(width: w, height: h)
+            var list = customCropAspects
+            if !list.contains(where: { $0.storageKey == preset.storageKey }) {
+                list.append(preset)
+                writeCustomCropAspects(list)
+            }
+        }
+        defaultCropAspectKey = resolved.storageKey
+        return resolved
+    }
+
+    func removeCustomCropAspect(_ preset: CustomAspectPreset) {
+        let filtered = customCropAspects.filter { $0.storageKey != preset.storageKey }
+        writeCustomCropAspects(filtered)
+        if defaultCropAspectKey == preset.storageKey {
+            defaultCropAspectKey = CropAspect.original.storageKey
+        }
+    }
+
+    private func writeCustomCropAspects(_ list: [CustomAspectPreset]) {
+        guard let data = try? JSONEncoder().encode(list),
+              let json = String(data: data, encoding: .utf8) else { return }
+        customCropAspectsJSON = json
     }
 }

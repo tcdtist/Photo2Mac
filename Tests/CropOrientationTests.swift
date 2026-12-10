@@ -112,6 +112,51 @@ final class CropOrientationTests: XCTestCase {
         XCTAssertLessThanOrEqual(state.rect.maxY, img.size.height + 0.001)
     }
 
+    func testCustomAspectRatioAndLocalPersistence() throws {
+        // Custom non-built-in aspect ratio (e.g. 9:19.5 smartphone screen).
+        let custom = CropAspect.fromDimensions(width: 9, height: 19.5)
+        XCTAssertEqual(custom, .custom(width: 9, height: 19.5))
+        XCTAssertEqual(custom?.label, "9:19.5")
+        let key = try XCTUnwrap(custom?.storageKey)
+        XCTAssertEqual(key, "custom:9:19.5")
+        XCTAssertEqual(CropAspect(storageKey: key), custom)
+
+        let expectedRatio = CGFloat(9.0 / 19.5)
+        let img = try makeTopRedBottomBlue()
+        let state = CropEditState(preCropImage: img, initialCrop: nil)
+        state.aspect = try XCTUnwrap(custom)
+        XCTAssertEqual(state.rect.width / state.rect.height, expectedRatio, accuracy: 0.001)
+
+        // Matching built-in dimensions resolves cleanly to the built-in case.
+        XCTAssertEqual(CropAspect.fromDimensions(width: 9, height: 19), .nineNineteen)
+        XCTAssertNil(CropAspect.fromDimensions(width: 0, height: 19))
+
+        // Persist and remove custom preset via AppSettings (restoring prior defaults afterwards).
+        let settings = AppSettings.shared
+        let oldJSON = settings.customCropAspectsJSON
+        let oldDefault = settings.defaultCropAspectKey
+        defer {
+            settings.customCropAspectsJSON = oldJSON
+            settings.defaultCropAspectKey = oldDefault
+        }
+
+        settings.customCropAspectsJSON = "[]"
+        let saved = settings.saveCustomCropAspect(width: 9, height: 19.5)
+        XCTAssertEqual(saved, .custom(width: 9, height: 19.5))
+        XCTAssertEqual(settings.customCropAspects.map(\.label), ["9:19.5"])
+        XCTAssertEqual(settings.defaultCropAspect, .custom(width: 9, height: 19.5))
+
+        // Saving the same ratio again does not duplicate it.
+        settings.saveCustomCropAspect(width: 9, height: 19.5)
+        XCTAssertEqual(settings.customCropAspects.count, 1)
+
+        if let first = settings.customCropAspects.first {
+            settings.removeCustomCropAspect(first)
+        }
+        XCTAssertTrue(settings.customCropAspects.isEmpty)
+        XCTAssertEqual(settings.defaultCropAspect, .original)
+    }
+
     // MARK: - helpers
 
     private func applyingCrop(_ stack: EditStack, _ crop: CropRect) -> EditStack {

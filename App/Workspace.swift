@@ -322,10 +322,16 @@ final class OpenImage: ObservableObject, Identifiable, Equatable {
         cropEditToken &+= 1
         let token = cropEditToken
         let stack = self.stack, original = originalImage, ci = sourceCIImage
+        let preferredAspect: CropAspect? = AppSettings.shared.rememberLastCropAspect
+            ? AppSettings.shared.defaultCropAspect
+            : nil
         renderQueue.async { [weak self] in
             let state = CropEditState.make(stack: stack, original: original, sourceCI: ci)
             DispatchQueue.main.async {
                 guard let self, self.isCropEditing, self.cropEditToken == token else { return }
+                if state.initialCrop == nil, let preferred = preferredAspect, preferred != .original {
+                    state.aspect = preferred
+                }
                 self.cropEdit = state
             }
         }

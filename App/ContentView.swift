@@ -773,22 +773,176 @@ struct MetadataInspector: View {
 
 struct AspectPicker: View {
     @ObservedObject var state: CropEditState
+    @ObservedObject private var settings = AppSettings.shared
+
+    @State private var customWidth = ""
+    @State private var customHeight = ""
+
+    private var availableAspects: [CropAspect] {
+        var items = CropAspect.builtInCases.filter { $0 != .free }
+        for preset in settings.customCropAspects {
+            let aspect = preset.cropAspect
+            if !items.contains(aspect) {
+                items.append(aspect)
+            }
+        }
+        if case .custom = state.aspect, !items.contains(state.aspect) {
+            items.append(state.aspect)
+        }
+        items.append(.free)
+        return items
+    }
+
+    private func parsedDimensions() -> (Double, Double)? {
+        let wStr = customWidth.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        let hStr = customHeight.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        guard let w = Double(wStr), let h = Double(hStr),
+              w > 0, h > 0, w.isFinite, h.isFinite else {
+            return nil
+        }
+        return (w, h)
+    }
+
+    private func syncFields(from aspect: CropAspect) {
+        if let dims = aspect.dimensions {
+            customWidth = CropAspect.formatDimension(dims.width)
+            customHeight = CropAspect.formatDimension(dims.height)
+        }
+    }
+
+    private func applyCustomInput() {
+        guard let (w, h) = parsedDimensions(),
+              let aspect = CropAspect.fromDimensions(width: w, height: h) else { return }
+        state.aspect = aspect
+        if settings.rememberLastCropAspect {
+            settings.setDefaultCropAspect(aspect)
+        }
+    }
+
+    private func saveCustomInput() {
+        guard let (w, h) = parsedDimensions(),
+              let aspect = settings.saveCustomCropAspect(width: w, height: h) else { return }
+        state.aspect = aspect
+    }
+
+    private func swapCustomInput() {
+        let w = customWidth
+        customWidth = customHeight
+        customHeight = w
+        applyCustomInput()
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(t("Raport"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Picker("", selection: Binding(
-                get: { state.aspect },
-                set: { state.aspect = $0 }
-            )) {
-                ForEach(CropAspect.allCases) { a in
-                    Text(a.label).tag(a)
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(t("Raport"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Picker("", selection: Binding(
+                    get: { state.aspect },
+                    set: { newAspect in
+                        state.aspect = newAspect
+                        syncFields(from: newAspect)
+                        if settings.rememberLastCropAspect {
+                            settings.setDefaultCropAspect(newAspect)
+                        }
+                    }
+                )) {
+                    ForEach(availableAspects) { a in
+                        Text(a.label).tag(a)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(t("Custom ratio (W : H)"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    TextField("9", text: $customWidth)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 48)
+                        .multilineTextAlignment(.trailing)
+                        .monospacedDigit()
+                        .onSubmit { applyCustomInput() }
+                    Text(verbatim: ":")
+                        .foregroundStyle(.secondary)
+                    TextField("19", text: $customHeight)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 48)
+                        .multilineTextAlignment(.trailing)
+                        .monospacedDigit()
+                        .onSubmit { applyCustomInput() }
+                    Button {
+                        swapCustomInput()
+                    } label: {
+                        Image(systemName: "arrow.left.arrow.right")
+                    }
+                    .help(t("Swap width and height"))
+                    .disabled(customWidth.isEmpty && customHeight.isEmpty)
+
+                    Button(t("Set")) {
+                        applyCustomInput()
+                    }
+                    .disabled(parsedDimensions() == nil)
+
+                    Button(t("Save")) {
+                        saveCustomInput()
+                    }
+                    .disabled(parsedDimensions() == nil)
+                }
+                .controlSize(.small)
+            }
+
+            if !settings.customCropAspects.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(t("Saved ratios"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 4)], alignment: .leading, spacing: 4) {
+                        ForEach(settings.customCropAspects) { preset in
+                            HStack(spacing: 2) {
+                                Button(preset.label) {
+                                    let aspect = preset.cropAspect
+                                    state.aspect = aspect
+                                    syncFields(from: aspect)
+                                    if settings.rememberLastCropAspect {
+                                        settings.setDefaultCropAspect(aspect)
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(state.aspect == preset.cropAspect ? .accentColor : nil)
+                                Button {
+                                    settings.removeCustomCropAspect(preset)
+                                    if state.aspect == preset.cropAspect {
+                                        state.aspect = .original
+                                    }
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.caption2)
+                                }
+                                .buttonStyle(.borderless)
+                                .help(t("Remove saved ratio"))
+                            }
+                            .controlSize(.small)
+                        }
+                    }
                 }
             }
-            .labelsHidden()
-            .pickerStyle(.menu)
+
+            Toggle(t("Remember ratio on this Mac"), isOn: $settings.rememberLastCropAspect)
+                .toggleStyle(.checkbox)
+                .font(.caption)
+                .onChange(of: settings.rememberLastCropAspect) { _, enabled in
+                    if enabled {
+                        settings.setDefaultCropAspect(state.aspect)
+                    }
+                }
+        }
+        .onAppear {
+            syncFields(from: state.aspect)
         }
     }
 }
