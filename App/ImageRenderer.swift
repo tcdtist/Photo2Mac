@@ -185,7 +185,10 @@ public enum ImageRenderer {
 
         let cs = (normalized.colorSpace?.model == .rgb ? normalized.colorSpace : nil)
             ?? CGColorSpace(name: CGColorSpace.sRGB)!
-        sharedContext.render(normalized.unpremultiplyingAlpha(), to: inTex, commandBuffer: cmd,
+        let opaqueForFX = normalized
+            .unpremultiplyingAlpha()
+            .settingAlphaOne(in: CGRect(x: 0, y: 0, width: inW, height: inH))
+        sharedContext.render(opaqueForFX, to: inTex, commandBuffer: cmd,
                              bounds: CGRect(x: 0, y: 0, width: inW, height: inH),
                              colorSpace: cs)
         scaler.colorTexture = inTex
