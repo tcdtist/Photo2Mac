@@ -4,8 +4,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum AutoConvertFormat: String, CaseIterable, Identifiable {
-    case jpeg, png, heic, tiff, avif
+enum ImageFormat: String, CaseIterable, Identifiable {
+    case jpeg, png, heic, tiff, avif, webp
 
     var id: String { rawValue }
 
@@ -16,11 +16,15 @@ enum AutoConvertFormat: String, CaseIterable, Identifiable {
         case .heic: return "HEIC (.heic)"
         case .tiff: return "TIFF (.tiff)"
         case .avif: return "AVIF (.avif)"
+        case .webp: return "WebP (.webp)"
         }
     }
 
     var shortLabel: String {
-        rawValue.uppercased()
+        switch self {
+        case .webp: return "WebP"
+        default:    return rawValue.uppercased()
+        }
     }
 
     var fileExtension: String {
@@ -30,6 +34,7 @@ enum AutoConvertFormat: String, CaseIterable, Identifiable {
         case .heic: return "heic"
         case .tiff: return "tiff"
         case .avif: return "avif"
+        case .webp: return "webp"
         }
     }
 
@@ -40,7 +45,12 @@ enum AutoConvertFormat: String, CaseIterable, Identifiable {
         case .heic: return .heic
         case .tiff: return .tiff
         case .avif: return UTType("public.avif") ?? .jpeg
+        case .webp: return .webP
         }
+    }
+
+    var isLossy: Bool {
+        self != .png && self != .tiff
     }
 }
 
@@ -52,7 +62,9 @@ final class AppSettings: ObservableObject {
     @AppStorage("alwaysRefitOnResize") var alwaysRefitOnResize: Bool = false
     @AppStorage("maxUndoLevels") var maxUndoLevels: Int = 50
     @AppStorage("saveMode") var saveModeRaw: String = SaveMode.flattened.rawValue
-    @AppStorage("autoConvertFormat") var autoConvertFormatRaw: String = AutoConvertFormat.jpeg.rawValue
+    @AppStorage("convertTargetFormat") var convertFormatRaw: String = ImageFormat.jpeg.rawValue
+    @AppStorage("autoConvertOnSave") var autoConvertOnSave: Bool = false
+    @AppStorage("convertQuality") var convertQuality: Double = 0.92
     @AppStorage("autoSaveAfterCrop") var autoSaveAfterCrop: Bool = true
     @AppStorage("customCropAspects") var customCropAspectsJSON: String = "[]"
     @AppStorage("defaultCropAspect") var defaultCropAspectKey: String = CropAspect.nineNineteen.storageKey
@@ -71,9 +83,9 @@ final class AppSettings: ObservableObject {
         set { saveModeRaw = newValue.rawValue }
     }
 
-    var autoConvertFormat: AutoConvertFormat {
-        get { AutoConvertFormat(rawValue: autoConvertFormatRaw) ?? .jpeg }
-        set { autoConvertFormatRaw = newValue.rawValue }
+    var convertFormat: ImageFormat {
+        get { ImageFormat(rawValue: convertFormatRaw) ?? .jpeg }
+        set { convertFormatRaw = newValue.rawValue }
     }
 
     var customCropAspects: [CustomAspectPreset] {

@@ -177,11 +177,11 @@ struct SaveCommands: Commands {
             .disabled(workspace.selected == nil)
 
             Menu(t("Convert to")) {
-                ForEach(AutoConvertFormat.allCases) { fmt in
+                ForEach(ImageFormat.allCases) { fmt in
                     Button(fmt.label) {
                         NotificationCenter.default.post(name: .photo2MacDismissPopovers, object: nil)
                         if let doc = workspace.selected {
-                            _ = SaveService.convert(doc: doc, to: fmt)
+                            _ = SaveService.convertAndReplace(doc: doc, to: fmt)
                         }
                     }
                 }

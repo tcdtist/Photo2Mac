@@ -360,33 +360,52 @@ final class WorkflowTests: XCTestCase {
         XCTAssertEqual(try pixelWidth(url), 32, "auto-save should write cropped width to disk")
     }
 
-    func testWebPSaveAutoConvertsAndExplicitConvertWorks() throws {
-        // Create a dummy .webp URL backed by a valid in-memory NSImage (simulating a loaded WebP).
+    func testWebPSaveInPlaceAndExplicitConvertReplacesOriginal() throws {
         let pngURL = try fixture("sample.png")
         let webpURL = dir.appendingPathComponent("sample.webp")
-        try FileManager.default.copyItem(at: pngURL, to: webpURL)
+        let imgSeed = try XCTUnwrap(NSImage(contentsOf: pngURL))
+        let seedDoc = OpenImage(url: webpURL, image: imgSeed)
+        XCTAssertNotNil(SaveService.write(doc: seedDoc, to: webpURL, mode: .flattened))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: webpURL.path))
+
+        let oldAutoConvert = AppSettings.shared.autoConvertOnSave
+        let oldFormat = AppSettings.shared.convertFormatRaw
+        let oldMode = AppSettings.shared.saveModeRaw
+        defer {
+            AppSettings.shared.autoConvertOnSave = oldAutoConvert
+            AppSettings.shared.convertFormatRaw = oldFormat
+            AppSettings.shared.saveModeRaw = oldMode
+        }
+        AppSettings.shared.autoConvertOnSave = false
+        AppSettings.shared.saveMode = .flattened
+
+        // Normal save on .webp MUST overwrite sample.webp in-place (no new .jpg created).
         let img = try XCTUnwrap(NSImage(contentsOf: webpURL))
         let doc = OpenImage(url: webpURL, image: img)
         doc.stack.setCrop(CropRect(x: 0, y: 0, width: 0.5, height: 1))
 
-        let oldFormat = AppSettings.shared.autoConvertFormatRaw
-        let oldMode = AppSettings.shared.saveModeRaw
-        defer {
-            AppSettings.shared.autoConvertFormatRaw = oldFormat
-            AppSettings.shared.saveModeRaw = oldMode
-        }
-        AppSettings.shared.autoConvertFormat = .jpeg
-        AppSettings.shared.saveMode = .flattened
-
         let savedURL = SaveService.saveInPlace(doc: doc)
-        XCTAssertEqual(savedURL, dir.appendingPathComponent("sample.jpg"))
-        XCTAssertEqual(doc.url, dir.appendingPathComponent("sample.jpg"))
+        XCTAssertEqual(savedURL, webpURL)
+        XCTAssertEqual(doc.url, webpURL)
         XCTAssertFalse(doc.isDirty)
-        XCTAssertEqual(try pixelWidth(try XCTUnwrap(savedURL)), 32)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("sample.jpg").path))
+        XCTAssertEqual(try pixelWidth(webpURL), 32)
+        XCTAssertEqual(XMPStack.readP2MString(SavedState.modeProperty, from: webpURL), "flattened")
 
-        // Explicit Convert to PNG creates a new .png and retargets.
-        let convertedURL = SaveService.convert(doc: doc, to: .png)
-        XCTAssertEqual(convertedURL, dir.appendingPathComponent("sample-converted.png"))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(convertedURL).path))
+        // Explicit Convert replaces sample.webp with sample.jpg (removes sample.webp).
+        let convertedURL = SaveService.convertAndReplace(doc: doc, to: .jpeg)
+        let jpgURL = dir.appendingPathComponent("sample.jpg")
+        XCTAssertEqual(convertedURL, jpgURL)
+        XCTAssertEqual(doc.url, jpgURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: jpgURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: webpURL.path))
+
+        // Batch convert multiple files to WebP replaces originals.
+        let bURL = try fixture("batch.png")
+        let result = SaveService.batchConvert(urls: [bURL], to: .webp)
+        XCTAssertEqual(result.converted, 1)
+        XCTAssertEqual(result.failed, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("batch.webp").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: bURL.path))
     }
 }

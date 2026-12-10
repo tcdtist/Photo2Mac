@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 enum EditorTool: String, CaseIterable, Identifiable {
     // Annotation tools (text, arrow, rectangle, blur) come after v0.3.0; their
     // icons stay in the bundle, but there is no tool to show until they work.
-    case hand, crop, rotate, tune, resize, info
+    case hand, crop, rotate, tune, resize, convert, info
     var id: String { rawValue }
     var iconName: String { rawValue }
     var label: String {
@@ -17,6 +17,7 @@ enum EditorTool: String, CaseIterable, Identifiable {
         case .rotate: return t("Rotire")
         case .tune: return t("Ajustari")
         case .resize: return t("Redimensionare")
+        case .convert: return t("Convert")
         case .info: return t("Metadate")
         }
     }
@@ -83,12 +84,13 @@ struct WorkspaceView: View {
                 ForEach(EditorTool.allCases) { t in
                     Button {
                         workspace.tool = t
+                        if t == .convert { showInspector = true }
                     } label: {
                         IconifyImage(name: t.iconName, size: 18)
                             .foregroundStyle(workspace.tool == t ? Color.accentColor : Color.primary)
                     }
                     .help(t.label)
-                    .disabled(workspace.selected == nil && t != .hand)
+                    .disabled(workspace.selected == nil && t != .hand && t != .convert)
                 }
 
                 Divider()
@@ -615,6 +617,8 @@ struct InspectorView: View {
                             .foregroundStyle(.secondary)
                             .font(.callout)
                     }
+                case .convert:
+                    ConvertInspector(workspace: workspace)
                 case .info:
                     if let doc = workspace.selected {
                         MetadataInspector(doc: doc)
@@ -651,6 +655,114 @@ struct InspectorView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+struct ConvertInspector: View {
+    @ObservedObject var workspace: Workspace
+    @ObservedObject private var settings = AppSettings.shared
+    @State private var batchStatus: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(t("Target format"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Picker("", selection: Binding(
+                    get: { settings.convertFormat },
+                    set: { settings.convertFormat = $0 }
+                )) {
+                    ForEach(ImageFormat.allCases) { fmt in
+                        Text(fmt.label).tag(fmt)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+            }
+
+            if settings.convertFormat.isLossy {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(t("Calitate"))
+                            .font(.callout)
+                        Spacer()
+                        Text("\(Int((settings.convertQuality * 100).rounded()))%")
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: $settings.convertQuality, in: 0.3...1.0)
+                }
+            }
+
+            Toggle(t("Auto-convert on Save & Crop"), isOn: $settings.autoConvertOnSave)
+                .toggleStyle(.checkbox)
+
+            Text(settings.autoConvertOnSave
+                 ? t("Saving or applying Crop automatically converts and replaces the original file with %@.", settings.convertFormat.shortLabel)
+                 : t("Off: saving keeps and overwrites the original format (including WebP)."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Divider()
+
+            Button {
+                guard let doc = workspace.selected else { return }
+                if SaveService.convertAndReplace(
+                    doc: doc,
+                    to: settings.convertFormat,
+                    quality: CGFloat(settings.convertQuality)) != nil {
+                    batchStatus = t("Converted to %@.", doc.displayName)
+                }
+            } label: {
+                Text(t("Convert current image"))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(workspace.selected == nil)
+
+            Button {
+                runBatchConvert()
+            } label: {
+                Text(t("Batch convert files..."))
+                    .frame(maxWidth: .infinity)
+            }
+
+            Text(t("Replaces each selected original file in place with the converted format."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let batchStatus {
+                Text(batchStatus)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func runBatchConvert() {
+        let panel = NSOpenPanel()
+        panel.title = t("Select images to convert")
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.jpeg, .png, .heic, .heif, .tiff, .webP, ImageFormat.avif.utType, .gif, .bmp]
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+
+        let result = SaveService.batchConvert(
+            urls: panel.urls,
+            to: settings.convertFormat,
+            quality: CGFloat(settings.convertQuality),
+            workspace: workspace)
+        if result.failed == 0 {
+            batchStatus = t("Converted %d file(s) to %@.", result.converted, settings.convertFormat.shortLabel)
+        } else {
+            batchStatus = t("Converted %d file(s), %d failed.", result.converted, result.failed)
+        }
     }
 }
 
@@ -1734,11 +1846,12 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Toggle(t("Auto-save after Crop"), isOn: $settings.autoSaveAfterCrop)
-                Picker(t("Convert WebP / read-only formats to"), selection: Binding(
-                    get: { settings.autoConvertFormat },
-                    set: { settings.autoConvertFormat = $0 }
+                Toggle(t("Auto-convert on Save & Crop"), isOn: $settings.autoConvertOnSave)
+                Picker(t("Convert target format"), selection: Binding(
+                    get: { settings.convertFormat },
+                    set: { settings.convertFormat = $0 }
                 )) {
-                    ForEach(AutoConvertFormat.allCases) { fmt in
+                    ForEach(ImageFormat.allCases) { fmt in
                         Text(fmt.label).tag(fmt)
                     }
                 }

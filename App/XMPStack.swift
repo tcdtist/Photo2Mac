@@ -5,6 +5,7 @@ import Foundation
 import ImageIO
 import CoreGraphics
 import UniformTypeIdentifiers
+import libwebp
 
 /// Serialize / deserialize the EditStack to an image file's XMP metadata.
 /// Saved files thus carry the recipe; reopening them in Photo2Mac restores
@@ -111,11 +112,90 @@ enum XMPStack {
         // Standard tags that make Photo2Mac edits visible to ordinary viewers.
         writeStandardDescription(md: md, stack: stack)
 
+        if (utiType as String) == UTType.webP.identifier {
+            return writeWebP(image: image, metadata: md, to: url, quality: jpegQuality)
+        }
+
         guard let dest = CGImageDestinationCreateWithURL(
             url as CFURL, utiType, 1, nil
         ) else { return false }
         CGImageDestinationAddImageAndMetadata(dest, image, md, options as CFDictionary)
         return CGImageDestinationFinalize(dest)
+    }
+
+    private static func writeWebP(image: CGImage,
+                                  metadata md: CGMutableImageMetadata,
+                                  to url: URL,
+                                  quality: CGFloat) -> Bool {
+        let width = image.width
+        let height = image.height
+        guard width > 0, height > 0 else { return false }
+
+        let bytesPerRow = width * 4
+        var rgba = [UInt8](repeating: 0, count: bytesPerRow * height)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        guard let ctx = CGContext(
+            data: &rgba,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else { return false }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        // CGContext draws premultiplied RGBA; WebPEncodeRGBA expects unpremultiplied RGBA.
+        var idx = 0
+        while idx < rgba.count {
+            let a = Int(rgba[idx + 3])
+            if a > 0 && a < 255 {
+                rgba[idx]     = UInt8(min(255, Int(rgba[idx])     * 255 / a))
+                rgba[idx + 1] = UInt8(min(255, Int(rgba[idx + 1]) * 255 / a))
+                rgba[idx + 2] = UInt8(min(255, Int(rgba[idx + 2]) * 255 / a))
+            }
+            idx += 4
+        }
+
+        var encodedPtr: UnsafeMutablePointer<UInt8>?
+        let encodedSize: Int = rgba.withUnsafeBufferPointer { buf in
+            guard let base = buf.baseAddress else { return 0 }
+            if quality >= 0.999 {
+                return WebPEncodeLosslessRGBA(base, Int32(width), Int32(height), Int32(bytesPerRow), &encodedPtr)
+            } else {
+                let q = Float(max(10, min(100, quality * 100)))
+                return WebPEncodeRGBA(base, Int32(width), Int32(height), Int32(bytesPerRow), q, &encodedPtr)
+            }
+        }
+        guard encodedSize > 0, let encodedPtr else { return false }
+        defer { WebPFree(encodedPtr) }
+
+        var rawWebP = WebPData(bytes: encodedPtr, size: encodedSize)
+        if let xmpData = CGImageMetadataCreateXMPData(md, nil) as Data?,
+           let mux = WebPMuxCreate(&rawWebP, 0) {
+            defer { WebPMuxDelete(mux) }
+            let setOK = xmpData.withUnsafeBytes { buf -> WebPMuxError in
+                guard let base = buf.bindMemory(to: UInt8.self).baseAddress else {
+                    return WEBP_MUX_INVALID_ARGUMENT
+                }
+                var chunk = WebPData(bytes: base, size: buf.count)
+                let fourCC: [CChar] = [0x58, 0x4D, 0x50, 0x20, 0] // "XMP "
+                return WebPMuxSetChunk(mux, fourCC, &chunk, 1)
+            }
+            if setOK == WEBP_MUX_OK {
+                var assembled = WebPData()
+                if WebPMuxAssemble(mux, &assembled) == WEBP_MUX_OK,
+                   let bytes = assembled.bytes {
+                    let finalData = Data(bytes: bytes, count: assembled.size)
+                    WebPDataClear(&assembled)
+                    return (try? finalData.write(to: url, options: .atomic)) != nil
+                }
+            }
+        }
+
+        let fallbackData = Data(bytes: encodedPtr, count: encodedSize)
+        return (try? fallbackData.write(to: url, options: .atomic)) != nil
     }
 
     /// Namespaces we do NOT copy from the source:
@@ -343,12 +423,10 @@ enum XMPStack {
         case "avif":        candidate = "public.avif"
         case "gif":         candidate = UTType.gif.identifier
         case "bmp":         candidate = UTType.bmp.identifier
-        case "webp":        candidate = "org.webmproject.webp"
+        case "webp":        return UTType.webP.identifier as CFString
         default:            candidate = nil
         }
         guard let candidate else { return nil }
-        // Ask the system rather than assuming: macOS can READ several formats
-        // it cannot WRITE (WebP is the current example).
         let writable = CGImageDestinationCopyTypeIdentifiers() as? [String] ?? []
         return writable.contains(candidate) ? (candidate as CFString) : nil
     }

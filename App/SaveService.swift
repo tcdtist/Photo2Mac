@@ -14,14 +14,15 @@ enum SaveService {
     /// Save back to the file the document was opened from (overwrite).
     /// macOS automatically captures a filesystem version via NSFileVersion
     /// so the user can recover the previous content from Finder if needed.
-    /// When the source format cannot be written by ImageIO (e.g. WebP),
-    /// converts and saves to the configured `autoConvertFormat` instead.
+    /// When `autoConvertOnSave` is enabled in the Convert tool, converts and
+    /// replaces the original file with `convertFormat`.
     @discardableResult
     static func saveInPlace(doc: OpenImage) -> URL? {
-        let mode = AppSettings.shared.saveMode
-        let sidecarOverUntouched = (mode == .sidecar && !doc.fileHasBakedEdits)
-        if !sidecarOverUntouched, XMPStack.utiType(for: doc.url) == nil {
-            return convert(doc: doc, to: AppSettings.shared.autoConvertFormat, appendSuffixIfSame: false)
+        if AppSettings.shared.autoConvertOnSave {
+            return convertAndReplace(
+                doc: doc,
+                to: AppSettings.shared.convertFormat,
+                quality: CGFloat(AppSettings.shared.convertQuality))
         }
         // Best-effort version snapshot before overwrite.
         _ = try? NSFileVersion.addOfItem(at: doc.url, withContentsOf: doc.url)
@@ -30,27 +31,102 @@ enum SaveService {
         return written.url
     }
 
-    /// Convert and save `doc` to `format` in the same directory, retargeting
-    /// the open document to the new file.
+    /// Convert `doc` to `format`, replacing the original file on disk (deletes
+    /// the old file when the extension changes) and retargeting the open tab.
     @discardableResult
-    static func convert(doc: OpenImage, to format: AutoConvertFormat,
-                        appendSuffixIfSame: Bool = true) -> URL? {
-        let targetURL = convertedURL(for: doc.url,
-                                     extension: format.fileExtension,
-                                     appendSuffixIfSame: appendSuffixIfSame)
-        let mode = AppSettings.shared.saveMode == .sidecar ? .flattened : AppSettings.shared.saveMode
-        return saveAs(doc: doc, to: targetURL, mode: mode)
+    static func convertAndReplace(doc: OpenImage,
+                                  to format: ImageFormat,
+                                  quality: CGFloat = CGFloat(AppSettings.shared.convertQuality)) -> URL? {
+        let oldURL = doc.url.standardizedFileURL
+        let targetURL = convertedTargetURL(for: oldURL, extension: format.fileExtension)
+        if targetURL.standardizedFileURL == oldURL {
+            _ = try? NSFileVersion.addOfItem(at: oldURL, withContentsOf: oldURL)
+            guard let written = write(doc: doc, to: oldURL, quality: quality) else { return nil }
+            doc.markSaved()
+            return written.url
+        }
+
+        let mode: SaveMode = AppSettings.shared.saveMode == .sidecar ? .flattened : AppSettings.shared.saveMode
+        guard let written = write(doc: doc, to: targetURL, mode: mode, quality: quality) else { return nil }
+        guard FileManager.default.fileExists(atPath: targetURL.path) else { return nil }
+
+        try? FileManager.default.removeItem(at: oldURL)
+        SidecarStore.clear(for: oldURL)
+        AutosaveStore.shared.clear(for: oldURL)
+        RecentFiles.shared.remove(oldURL)
+        RecentFiles.shared.add(targetURL)
+        doc.retarget(to: targetURL, writtenAs: written.mode)
+        doc.markSaved()
+        return written.url
     }
 
-    static func convertedURL(for sourceURL: URL, extension ext: String,
-                             appendSuffixIfSame: Bool = false) -> URL {
+    /// Convert multiple image files on disk to `format`, replacing each
+    /// original file once the new file is written.
+    @discardableResult
+    static func batchConvert(urls: [URL],
+                             to format: ImageFormat,
+                             quality: CGFloat = CGFloat(AppSettings.shared.convertQuality),
+                             workspace: Workspace? = nil) -> (converted: Int, failed: Int) {
+        var converted = 0
+        var failed = 0
+        for rawURL in urls {
+            let oldURL = rawURL.standardizedFileURL
+            if let openDoc = workspace?.documents.first(where: { $0.url.standardizedFileURL == oldURL }) {
+                if convertAndReplace(doc: openDoc, to: format, quality: quality) != nil {
+                    converted += 1
+                } else {
+                    failed += 1
+                }
+                continue
+            }
+
+            guard let img = NSImage(contentsOf: oldURL), img.isValid else {
+                failed += 1
+                continue
+            }
+            let saved = SavedState.resolve(for: oldURL)
+            var sourceImg = img
+            var originalData: Data?
+            var stack = EditStack()
+            if case .editable(let s, let embedded) = saved {
+                stack = s
+                if let embedded, let orig = NSImage(data: embedded) {
+                    sourceImg = orig
+                    originalData = embedded
+                }
+            }
+
+            let tempDoc = OpenImage(url: oldURL, image: sourceImg, originalFileData: originalData)
+            tempDoc.applyRestoredStack(stack, asSaved: true)
+            let targetURL = convertedTargetURL(for: oldURL, extension: format.fileExtension)
+            let mode: SaveMode = AppSettings.shared.saveMode == .sidecar ? .flattened : AppSettings.shared.saveMode
+            guard write(doc: tempDoc, to: targetURL, mode: mode, quality: quality) != nil,
+                  FileManager.default.fileExists(atPath: targetURL.path) else {
+                failed += 1
+                continue
+            }
+            if targetURL.standardizedFileURL != oldURL {
+                try? FileManager.default.removeItem(at: oldURL)
+                SidecarStore.clear(for: oldURL)
+                AutosaveStore.shared.clear(for: oldURL)
+                RecentFiles.shared.remove(oldURL)
+                RecentFiles.shared.add(targetURL)
+            }
+            converted += 1
+        }
+        return (converted, failed)
+    }
+
+    static func convertedTargetURL(for sourceURL: URL, extension ext: String) -> URL {
         let dir = sourceURL.deletingLastPathComponent()
         let stem = sourceURL.deletingPathExtension().lastPathComponent
         let fm = FileManager.default
 
         let direct = dir.appendingPathComponent("\(stem).\(ext)")
-        let samePath = direct.standardizedFileURL == sourceURL.standardizedFileURL
-        if (!samePath || !appendSuffixIfSame) && !fm.fileExists(atPath: direct.path) {
+        if direct.standardizedFileURL == sourceURL.standardizedFileURL {
+            return sourceURL
+        }
+        if !fm.fileExists(atPath: direct.path) {
             return direct
         }
         let first = dir.appendingPathComponent("\(stem)-converted.\(ext)")
@@ -79,7 +155,7 @@ enum SaveService {
         // Default name: <original>-edited.<ext>, JPEG by default.
         let baseName = doc.url.deletingPathExtension().lastPathComponent
         panel.nameFieldStringValue = baseName + "-edited.jpg"
-        panel.allowedContentTypes = [.jpeg, .png, .heic, .tiff, AutoConvertFormat.avif.utType]
+        panel.allowedContentTypes = [.jpeg, .png, .heic, .tiff, ImageFormat.avif.utType, .webP]
         panel.directoryURL = doc.url.deletingLastPathComponent()
         guard panel.runModal() == .OK, let outURL = panel.url else { return nil }
         return saveAs(doc: doc, to: outURL)
@@ -270,26 +346,28 @@ enum SaveService {
 /// Format, quality and size controls under the export panel.
 private final class ExportAccessory: NSObject {
     enum Format: Int, CaseIterable {
-        case jpeg, png, heic, tiff, avif
+        case jpeg, png, heic, tiff, avif, webp
         var type: UTType {
             switch self {
             case .jpeg: return .jpeg
-            case .png: return .png
+            case .png:  return .png
             case .heic: return .heic
             case .tiff: return .tiff
-            case .avif: return AutoConvertFormat.avif.utType
+            case .avif: return ImageFormat.avif.utType
+            case .webp: return .webP
             }
         }
         var label: String {
             switch self {
             case .jpeg: return "JPEG"
-            case .png: return "PNG"
+            case .png:  return "PNG"
             case .heic: return "HEIC"
             case .tiff: return "TIFF"
             case .avif: return "AVIF"
+            case .webp: return "WebP"
             }
         }
-        var isLossy: Bool { self == .jpeg || self == .heic || self == .avif }
+        var isLossy: Bool { self != .png && self != .tiff }
     }
 
     let view: NSView

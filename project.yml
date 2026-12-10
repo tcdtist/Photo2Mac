@@ -9,6 +9,9 @@ packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     exactVersion: "2.9.4"
+  libwebp-Xcode:
+    url: https://github.com/SDWebImage/libwebp-Xcode
+    exactVersion: "1.6.0"
 
 settings:
   base:
@@ -44,6 +47,8 @@ targets:
     dependencies:
       - package: Sparkle
         product: Sparkle
+      - package: libwebp-Xcode
+        product: libwebp
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ro.cremenescu.Photo2Mac

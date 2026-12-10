@@ -432,7 +432,7 @@ final class Workspace: ObservableObject {
         switch tool {
         case .crop: doc.cancelCropEdit()
         case .rotate, .tune, .resize: doc.commitSession()
-        case .hand, .info: break
+        case .hand, .convert, .info: break
         }
     }
 
@@ -441,7 +441,7 @@ final class Workspace: ObservableObject {
         switch tool {
         case .crop: doc.beginCropEdit()
         case .rotate, .tune, .resize: doc.beginSession()
-        case .hand, .info: break
+        case .hand, .convert, .info: break
         }
     }
 
