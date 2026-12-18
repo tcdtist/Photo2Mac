@@ -43,6 +43,7 @@ struct WorkspaceView: View {
     @State private var zoom: CGFloat = 1.0
     @State private var showInspector: Bool = true
     @State private var forceFitNonce: Int = 0
+    @State private var showingBatchRename: Bool = false
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -91,9 +92,19 @@ struct WorkspaceView: View {
         }
         .animation(.easeInOut(duration: 0.18), value: workspace.statusToast)
         .background(
-            WindowShortcutMonitor(workspace: workspace, showInspector: $showInspector)
-                .frame(width: 0, height: 0)
+            WindowShortcutMonitor(
+                workspace: workspace,
+                showInspector: $showInspector,
+                onOpenBatchRename: { showingBatchRename = true }
+            )
+            .frame(width: 0, height: 0)
         )
+        .sheet(isPresented: $showingBatchRename) {
+            BatchRenameView(workspace: workspace)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .photo2MacOpenBatchRename)) { _ in
+            showingBatchRename = true
+        }
         .onOpenURL { url in
             workspace.open(url: url)
         }
@@ -134,6 +145,15 @@ struct WorkspaceView: View {
 
                 MoveFolderToolbarControl(workspace: workspace)
                 TrashToolbarButton(workspace: workspace)
+                Button {
+                    showingBatchRename = true
+                } label: {
+                    BadgedToolbarIcon(
+                        iconName: "rename",
+                        shortcutLabel: "B"
+                    )
+                }
+                .help(t("Batch Rename… (B)"))
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
@@ -362,16 +382,19 @@ struct StatusToastView: View {
 private struct WindowShortcutMonitor: NSViewRepresentable {
     let workspace: Workspace
     @Binding var showInspector: Bool
+    let onOpenBatchRename: () -> Void
 
     final class Coordinator {
         var workspace: Workspace
         var showInspector: Binding<Bool>
+        var onOpenBatchRename: () -> Void
         weak var hostView: NSView?
         var monitor: Any?
 
-        init(workspace: Workspace, showInspector: Binding<Bool>) {
+        init(workspace: Workspace, showInspector: Binding<Bool>, onOpenBatchRename: @escaping () -> Void) {
             self.workspace = workspace
             self.showInspector = showInspector
+            self.onOpenBatchRename = onOpenBatchRename
         }
 
         deinit {
@@ -452,6 +475,10 @@ private struct WindowShortcutMonitor: NSViewRepresentable {
                 NotificationCenter.default.post(name: .photo2MacDismissPopovers, object: nil)
                 workspace.moveSelectedToRememberedOrPickFolder()
                 return true
+            case "b":
+                NotificationCenter.default.post(name: .photo2MacDismissPopovers, object: nil)
+                onOpenBatchRename()
+                return true
             default:
                 return false
             }
@@ -466,7 +493,7 @@ private struct WindowShortcutMonitor: NSViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(workspace: workspace, showInspector: $showInspector)
+        Coordinator(workspace: workspace, showInspector: $showInspector, onOpenBatchRename: onOpenBatchRename)
     }
 
     func makeNSView(context: Context) -> NSView {
@@ -479,6 +506,7 @@ private struct WindowShortcutMonitor: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.workspace = workspace
         context.coordinator.showInspector = $showInspector
+        context.coordinator.onOpenBatchRename = onOpenBatchRename
         context.coordinator.hostView = nsView
     }
 
@@ -540,6 +568,7 @@ private struct EditsListButtonActive: View {
 
 extension Notification.Name {
     static let photo2MacDismissPopovers = Notification.Name("Photo2Mac.dismissPopovers")
+    static let photo2MacOpenBatchRename = Notification.Name("Photo2Mac.openBatchRename")
 }
 
 /// Undo/Redo toolbar buttons that observe the current document's history so
@@ -761,6 +790,12 @@ struct EmptyWorkspaceView: View {
                               subtitle: t("Selecteaza un fisier de pe disc"),
                               tint: .blue) {
                         workspace.openPanel()
+                    }
+                    actionRow(icon: "pencil.and.list.clipboard",
+                              title: t("Batch Rename…"),
+                              subtitle: t("Rename multiple images by date, prefix or sequence"),
+                              tint: .orange) {
+                        NotificationCenter.default.post(name: .photo2MacOpenBatchRename, object: nil)
                     }
                 }
                 .padding(.top, 6)

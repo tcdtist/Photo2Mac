@@ -172,6 +172,7 @@ struct HelpView: View {
             "H / C / S / R / A / F / I — \(t("switch tool (Move, Crop, Resize, Rotate, Adjustments, Convert, Metadata)"))",
             "M / Shift+M — \(t("move image to remembered folder / choose folder"))",
             "Cmd+Delete — \(t("move image to Trash"))",
+            "B — \(t("batch rename images"))",
             "Cmd+O — \(t("deschide imagine"))",
             "Cmd+S — \(t("salveaza peste fisier"))",
             "Cmd+Shift+S — \(t("salveaza ca"))",

@@ -207,6 +207,13 @@ struct SaveCommands: Commands {
                 workspace.trashSelected()
             }
             .disabled(workspace.selected == nil)
+
+            Divider()
+
+            Button(t("Batch Rename…")) {
+                NotificationCenter.default.post(name: .photo2MacDismissPopovers, object: nil)
+                NotificationCenter.default.post(name: .photo2MacOpenBatchRename, object: nil)
+            }
         }
     }
 }

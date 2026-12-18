@@ -554,4 +554,68 @@ final class WorkflowTests: XCTestCase {
         XCTAssertEqual(webpInPlaceCreated.timeIntervalSince1970, pastDate.timeIntervalSince1970, accuracy: 2.0)
     }
 
+
+    func testBatchRenamePrefixAndDateWithCollisionsAndUndo() throws {
+        let url1 = try fixture("raw1.png")
+        let url2 = try fixture("raw2.png")
+        let day = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.creationDate: day], ofItemAtPath: url1.path)
+        try FileManager.default.setAttributes([.creationDate: day], ofItemAtPath: url2.path)
+        XCTAssertTrue(SidecarStore.write(stack: EditStack(), for: url1))
+
+        let (ws, _) = workspace()
+        let openDoc = try XCTUnwrap(ws.open(url: url1))
+
+        var rule = BatchRenameRule()
+        rule.tokens = [
+            BatchRenameToken(kind: .text("Mai")),
+            BatchRenameToken(kind: .date),
+        ]
+        rule.dateSource = .fileCreated
+        rule.dateFormat = .compactDate
+
+        let items = BatchRenameService.loadItems(from: [url1, url2])
+        let preview = BatchRenameService.buildPreview(items: items, rule: rule)
+        XCTAssertEqual(preview.count, 2)
+        XCTAssertNotEqual(preview[0].proposedName, preview[1].proposedName)
+        XCTAssertTrue(preview[0].proposedName.hasPrefix("Mai_"))
+        XCTAssertFalse(preview[0].proposedName.contains("-"))
+
+        // Also verify Date-first ordering + Counter: 20261217_Mai_001.png
+        var dateFirstRule = rule
+        BatchRenamePreset.dateNameSeq.apply(to: &dateFirstRule)
+        let dateFirstPreview = BatchRenameService.buildPreview(items: items, rule: dateFirstRule)
+        XCTAssertTrue(dateFirstPreview[0].proposedName.contains("_Mai_001.png"))
+
+        let result = BatchRenameService.execute(rows: preview, workspace: ws)
+        XCTAssertTrue(result.failed.isEmpty)
+        XCTAssertEqual(result.renamedPairs.count, 2)
+        XCTAssertEqual(openDoc.url.standardizedFileURL, result.renamedPairs[0].newURL.standardizedFileURL)
+        XCTAssertTrue(SidecarStore.exists(for: result.renamedPairs[0].newURL))
+        XCTAssertFalse(SidecarStore.exists(for: url1))
+        let renamedCreated = try XCTUnwrap(XMPStack.creationDate(of: result.renamedPairs[0].newURL))
+        XCTAssertEqual(renamedCreated.timeIntervalSince1970, day.timeIntervalSince1970, accuracy: 2.0)
+
+        let undoResult = BatchRenameService.undo(pairs: result.renamedPairs, workspace: ws)
+        XCTAssertTrue(undoResult.failed.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url1.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url2.path))
+        XCTAssertTrue(SidecarStore.exists(for: url1))
+        XCTAssertEqual(openDoc.url.standardizedFileURL, url1.standardizedFileURL)
+    }
+
+    func testBatchRenameCyclicSwap() throws {
+        let aURL = try fixture("a.png")
+        let bURL = try fixture("b.png")
+        let items = BatchRenameService.loadItems(from: [aURL, bURL])
+        let rows = [
+            BatchRenamePreviewRow(item: items[0], proposedName: "b.png", destinationURL: bURL, hasChange: true, note: nil),
+            BatchRenamePreviewRow(item: items[1], proposedName: "a.png", destinationURL: aURL, hasChange: true, note: nil),
+        ]
+        let res = BatchRenameService.execute(rows: rows)
+        XCTAssertTrue(res.failed.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: aURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: bURL.path))
+    }
+
 }
