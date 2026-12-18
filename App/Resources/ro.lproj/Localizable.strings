@@ -280,3 +280,35 @@
 "Cauta acum" = "Cauta acum";
 "Verificarea citeste lista de versiuni de pe cremenescu.ro si nu trimite nimic despre tine sau despre Mac. O actualizare se instaleaza doar dupa ce o accepti." = "Verificarea citeste lista de versiuni de pe cremenescu.ro si nu trimite nimic despre tine sau despre Mac. O actualizare se instaleaza doar dupa ce o accepti.";
 "Photo2Mac cauta o versiune noua o data pe zi si o instaleaza doar dupa ce accepti. Verificarea se opreste din Preferinte > Actualizari, iar Photo2Mac > Cauta actualizari... o face la cerere." = "Photo2Mac cauta o versiune noua o data pe zi si o instaleaza doar dupa ce accepti. Verificarea se opreste din Preferinte > Actualizari, iar Photo2Mac > Cauta actualizari... o face la cerere.";
+
+// Move, Trash & Tool Shortcuts
+"Move Image to Folder" = "Muta imaginea in dosar";
+"Move Here" = "Muta aici";
+"Move to Folder…" = "Muta in dosar…";
+"Move to Folder… (M)" = "Muta in dosar… (M)";
+"Move to \"%@\" (M)" = "Muta in \"%@\" (M)";
+"Move to \"%@\" (M) — ⇧M to choose folder" = "Muta in \"%@\" (M) — ⇧M pentru alt dosar";
+"Choose Folder…" = "Alege dosar…";
+"Choose Folder… (⇧M)" = "Alege dosar… (⇧M)";
+"Recent Folders" = "Dosare recente";
+"Destination folder options" = "Optiuni dosar destinatie";
+"Move to Trash" = "Muta in Cos";
+"Move to Trash (⌘⌫)" = "Muta in Cos (⌘⌫)";
+"Moved to \"%@\"" = "Mutat in \"%@\"";
+"Already in \"%@\"" = "Deja in \"%@\"";
+"Moved \"%@\" to Trash" = "\"%@\" mutat in Cos";
+"Folder not found" = "Dosarul nu a fost gasit";
+"%@ no longer exists." = "%@ nu mai exista.";
+"Save changes to %@ before moving?" = "Salvezi modificarile din %@ inainte de mutare?";
+"The file has unsaved edits." = "Fisierul are editari nesalvate.";
+"Save & Move" = "Salveaza si muta";
+"Move Without Saving" = "Muta fara salvare";
+"%@ already exists in %@." = "%@ exista deja in %@.";
+"Choose whether to keep both files or replace the existing one." = "Alege daca pastrezi ambele fisiere sau il inlocuiesti pe cel existent.";
+"Keep Both" = "Pastreaza ambele";
+"Replace" = "Inlocuieste";
+"Could not move %@" = "Nu am putut muta %@";
+"Could not move %@ to Trash" = "Nu am putut muta %@ in Cos";
+"switch tool (Move, Crop, Resize, Rotate, Adjustments, Convert, Metadata)" = "schimba unealta (Mutare, Decupare, Redimensionare, Rotire, Ajustari, Convert, Metadate)";
+"move image to remembered folder / choose folder" = "muta imaginea in dosarul memorat / alege dosar";
+"move image to Trash" = "muta imaginea in Cos";

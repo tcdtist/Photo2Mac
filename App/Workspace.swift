@@ -56,6 +56,17 @@ final class OpenImage: ObservableObject, Identifiable, Equatable {
         if mode == .flattened { disableAutosave() }
     }
 
+    /// Update the document's file URL after moving it to another folder on disk,
+    /// preserving whether its pixels are still pristine or already baked.
+    func didMoveOnDisk(to newURL: URL) {
+        let wasDirty = isDirty
+        clearAutosave()
+        url = newURL
+        if wasDirty, !autosaveDisabled {
+            flushAutosaveNow()
+        }
+    }
+
     /// After a flattened write the file on disk already contains the edits,
     /// but this document keeps editing from the untouched original in memory.
     /// An autosave taken now would be a stack relative to an original the
@@ -692,6 +703,228 @@ final class Workspace: ObservableObject {
     /// on app termination.
     func flushAllAutosaves() {
         for doc in documents { doc.flushAutosaveNow() }
+    }
+
+    // MARK: - File organization (Move & Trash)
+
+    struct StatusToast: Identifiable, Equatable {
+        let id = UUID()
+        let icon: String
+        let message: String
+    }
+
+    @Published var statusToast: StatusToast?
+    private var toastDismissWork: DispatchWorkItem?
+
+    func showToast(icon: String, message: String) {
+        toastDismissWork?.cancel()
+        let toast = StatusToast(icon: icon, message: message)
+        statusToast = toast
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.statusToast?.id == toast.id else { return }
+            self.statusToast = nil
+        }
+        toastDismissWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4, execute: work)
+    }
+
+    /// Move the selected image to the remembered destination folder, or prompt
+    /// the user to choose one if none is remembered (or if it no longer exists).
+    func moveSelectedToRememberedOrPickFolder() {
+        guard let doc = selected else { return }
+        if let folder = AppSettings.shared.lastMoveFolderURL,
+           Self.isExistingDirectory(folder) {
+            _ = move(doc, toFolder: folder)
+        } else {
+            moveSelectedToNewFolder()
+        }
+    }
+
+    /// Prompt the user to choose a destination folder (starting at the last
+    /// remembered folder if available) and move the selected image there.
+    func moveSelectedToNewFolder() {
+        guard let doc = selected else { return }
+        guard let folder = pickDestinationFolder(
+            startingAt: AppSettings.shared.lastMoveFolderURL ?? doc.url.deletingLastPathComponent()
+        ) else { return }
+        _ = move(doc, toFolder: folder)
+    }
+
+    private func pickDestinationFolder(startingAt initialDir: URL?) -> URL? {
+        let panel = NSOpenPanel()
+        panel.title = t("Move Image to Folder")
+        panel.prompt = t("Move Here")
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        if let initialDir, Self.isExistingDirectory(initialDir) {
+            panel.directoryURL = initialDir
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        return url.standardizedFileURL
+    }
+
+    private static func isExistingDirectory(_ url: URL) -> Bool {
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
+    }
+
+    /// Move `doc` (and any `.p2m` sidecar) into `folderURL`, remembering
+    /// `folderURL` for future one-click moves.
+    @discardableResult
+    func move(_ doc: OpenImage, toFolder folderURL: URL) -> Bool {
+        let targetFolder = folderURL.standardizedFileURL
+        guard Self.isExistingDirectory(targetFolder) else {
+            fail(t("Folder not found"),
+                 t("%@ no longer exists.", targetFolder.lastPathComponent))
+            return false
+        }
+
+        if selectedID == doc.id {
+            Self.endSession(of: tool, on: doc)
+            tool = .hand
+        }
+
+        let oldURL = doc.url.standardizedFileURL
+        if oldURL.deletingLastPathComponent() == targetFolder {
+            AppSettings.shared.recordMoveDestination(targetFolder)
+            showToast(icon: "folder", message: t("Already in \"%@\"", targetFolder.lastPathComponent))
+            return true
+        }
+
+        if doc.isDirty {
+            let alert = NSAlert()
+            alert.messageText = t("Save changes to %@ before moving?", doc.displayName)
+            alert.informativeText = t("The file has unsaved edits.")
+            alert.addButton(withTitle: t("Save & Move"))
+            alert.addButton(withTitle: t("Move Without Saving"))
+            alert.addButton(withTitle: t("Anuleaza"))
+            switch presentAlert(alert) {
+            case .alertFirstButtonReturn:
+                guard save(doc) != nil else { return false }
+            case .alertSecondButtonReturn:
+                break
+            default:
+                return false
+            }
+        }
+
+        let currentSourceURL = doc.url.standardizedFileURL
+        let candidateURL = targetFolder.appendingPathComponent(currentSourceURL.lastPathComponent)
+        var finalDestURL = candidateURL
+        var shouldTrashExisting = false
+
+        if FileManager.default.fileExists(atPath: candidateURL.path) {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = t("%@ already exists in %@.",
+                                  currentSourceURL.lastPathComponent,
+                                  targetFolder.lastPathComponent)
+            alert.informativeText = t("Choose whether to keep both files or replace the existing one.")
+            alert.addButton(withTitle: t("Keep Both"))
+            alert.addButton(withTitle: t("Replace"))
+            alert.addButton(withTitle: t("Anuleaza"))
+            switch presentAlert(alert) {
+            case .alertFirstButtonReturn:
+                finalDestURL = Self.uniqueDestinationURL(for: candidateURL)
+            case .alertSecondButtonReturn:
+                shouldTrashExisting = true
+            default:
+                return false
+            }
+        }
+
+        do {
+            if shouldTrashExisting {
+                try FileManager.default.trashItem(at: finalDestURL, resultingItemURL: nil)
+                let existingSidecar = SidecarStore.url(for: finalDestURL)
+                if FileManager.default.fileExists(atPath: existingSidecar.path) {
+                    try? FileManager.default.trashItem(at: existingSidecar, resultingItemURL: nil)
+                }
+            }
+            try FileManager.default.moveItem(at: currentSourceURL, to: finalDestURL)
+
+            if SidecarStore.exists(for: currentSourceURL) {
+                let oldSidecar = SidecarStore.url(for: currentSourceURL)
+                let newSidecar = SidecarStore.url(for: finalDestURL)
+                if FileManager.default.fileExists(atPath: newSidecar.path) {
+                    try? FileManager.default.trashItem(at: newSidecar, resultingItemURL: nil)
+                }
+                try? FileManager.default.moveItem(at: oldSidecar, to: newSidecar)
+            }
+
+            doc.didMoveOnDisk(to: finalDestURL)
+            RecentFiles.shared.remove(currentSourceURL)
+            RecentFiles.shared.add(finalDestURL)
+            AppSettings.shared.recordMoveDestination(targetFolder)
+            showToast(icon: "folder.fill", message: t("Moved to \"%@\"", targetFolder.lastPathComponent))
+            return true
+        } catch {
+            fail(t("Could not move %@", doc.displayName), error.localizedDescription)
+            return false
+        }
+    }
+
+    private static func uniqueDestinationURL(for url: URL) -> URL {
+        let dir = url.deletingLastPathComponent()
+        let stem = url.deletingPathExtension().lastPathComponent
+        let ext = url.pathExtension
+        let fm = FileManager.default
+        var n = 2
+        while true {
+            let name = ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)"
+            let candidate = dir.appendingPathComponent(name)
+            if !fm.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+            n += 1
+        }
+    }
+
+    /// Move the selected image to the macOS Trash and close its tab.
+    func trashSelected() {
+        guard let doc = selected else { return }
+        _ = moveToTrash(doc)
+    }
+
+    /// Move `doc` (and any `.p2m` sidecar) to the macOS Trash, clear autosave,
+    /// remove from recents, and close its tab.
+    @discardableResult
+    func moveToTrash(_ doc: OpenImage) -> Bool {
+        guard let idx = documents.firstIndex(where: { $0.id == doc.id }) else { return false }
+        let url = doc.url.standardizedFileURL
+        let name = doc.displayName
+
+        do {
+            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            if SidecarStore.exists(for: url) {
+                try? FileManager.default.trashItem(at: SidecarStore.url(for: url), resultingItemURL: nil)
+            }
+        } catch {
+            fail(t("Could not move %@ to Trash", name), error.localizedDescription)
+            return false
+        }
+
+        let wasSelected = selectedID == doc.id
+        if wasSelected {
+            if tool == .crop { doc.cancelCropEdit() } else { doc.cancelSession() }
+            tool = .hand
+        }
+        doc.discardUnsavedState()
+        RecentFiles.shared.remove(url)
+
+        documents.remove(at: idx)
+        if wasSelected {
+            if documents.isEmpty {
+                selectedID = nil
+            } else {
+                selectedID = documents[min(idx, documents.count - 1)].id
+            }
+        }
+
+        showToast(icon: "trash.fill", message: t("Moved \"%@\" to Trash", name))
+        return true
     }
 
     private func supportedTypes() -> [UTType] {

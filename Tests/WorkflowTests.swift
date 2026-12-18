@@ -428,4 +428,110 @@ final class WorkflowTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("batch.webp").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: bURL.path))
     }
+
+    // MARK: - Move, Trash & Tool Layout
+
+    func testToolOrderPlacesCropAndResizeAdjacentWithUniqueShortcuts() {
+        let tools = EditorTool.allCases
+        let cropIdx = tools.firstIndex(of: .crop)
+        let resizeIdx = tools.firstIndex(of: .resize)
+        XCTAssertNotNil(cropIdx)
+        XCTAssertNotNil(resizeIdx)
+        XCTAssertEqual(abs(cropIdx! - resizeIdx!), 1, "Crop and Resize should be adjacent in the toolbar")
+
+        let shortcuts = tools.map(\.shortcutKey)
+        XCTAssertEqual(Set(shortcuts).count, shortcuts.count, "Every tool must have a unique shortcut key")
+        XCTAssertEqual(EditorTool.crop.shortcutKey, "C")
+        XCTAssertEqual(EditorTool.resize.shortcutKey, "S")
+    }
+
+    func testMoveToFolderMovesFileSidecarAndRemembersDestination() throws {
+        let defaults = UserDefaults.standard
+        let oldLast = defaults.object(forKey: "lastMoveFolderPath")
+        let oldRecents = defaults.object(forKey: "recentMoveFolderPaths")
+        defer {
+            if let oldLast { defaults.set(oldLast, forKey: "lastMoveFolderPath") }
+            else { defaults.removeObject(forKey: "lastMoveFolderPath") }
+            if let oldRecents { defaults.set(oldRecents, forKey: "recentMoveFolderPaths") }
+            else { defaults.removeObject(forKey: "recentMoveFolderPaths") }
+        }
+        AppSettings.shared.clearMoveHistory()
+
+        let destDir = dir.appendingPathComponent("Dest", isDirectory: true)
+        try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+
+        let srcURL = try fixture("move-me.png")
+        let sidecar = EditStack()
+        XCTAssertTrue(SidecarStore.write(stack: sidecar, for: srcURL))
+
+        let (ws, asked) = workspace()
+        let doc = try XCTUnwrap(ws.open(url: srcURL))
+
+        XCTAssertTrue(ws.move(doc, toFolder: destDir))
+        XCTAssertEqual(asked(), 0)
+
+        let expectedDest = destDir.appendingPathComponent("move-me.png")
+        XCTAssertEqual(doc.url.standardizedFileURL, expectedDest.standardizedFileURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: srcURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: expectedDest.path))
+        XCTAssertFalse(SidecarStore.exists(for: srcURL))
+        XCTAssertTrue(SidecarStore.exists(for: expectedDest))
+        XCTAssertFalse(doc.fileHasBakedEdits)
+        XCTAssertEqual(AppSettings.shared.lastMoveFolderURL?.standardizedFileURL, destDir.standardizedFileURL)
+
+        // Second file uses the remembered destination.
+        let secondURL = try fixture("second.png")
+        let doc2 = try XCTUnwrap(ws.open(url: secondURL))
+        ws.moveSelectedToRememberedOrPickFolder()
+        XCTAssertEqual(doc2.url.standardizedFileURL,
+                       destDir.appendingPathComponent("second.png").standardizedFileURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: destDir.appendingPathComponent("second.png").path))
+    }
+
+    func testMoveToFolderHandlesCollisionsAndDirtyState() throws {
+        let destDir = dir.appendingPathComponent("Collisions", isDirectory: true)
+        try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+        let existing = destDir.appendingPathComponent("dup.png")
+        try Data([1, 2, 3]).write(to: existing)
+
+        let srcURL = try fixture("dup.png")
+        // Answer 1: "Save & Move" (first button), Answer 2: "Keep Both" (first button).
+        let (ws, asked) = workspace(answers: [.alertFirstButtonReturn, .alertFirstButtonReturn])
+        var savedURLs: [URL] = []
+        ws.save = { doc in savedURLs.append(doc.url); doc.markSaved(); return doc.url }
+
+        let doc = try XCTUnwrap(ws.open(url: srcURL))
+        doc.stack.rotateQuarter(clockwise: true)
+        XCTAssertTrue(doc.isDirty)
+
+        XCTAssertTrue(ws.move(doc, toFolder: destDir))
+        XCTAssertEqual(asked(), 2)
+        XCTAssertEqual(savedURLs, [srcURL])
+        let kept = destDir.appendingPathComponent("dup 2.png")
+        XCTAssertEqual(doc.url.standardizedFileURL, kept.standardizedFileURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: existing.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: kept.path))
+    }
+
+    func testMoveToTrashTrashesFileSidecarAndSelectsNextTab() throws {
+        let aURL = try fixture("trash-a.png")
+        let bURL = try fixture("keep-b.png")
+        XCTAssertTrue(SidecarStore.write(stack: EditStack(), for: aURL))
+
+        let (ws, asked) = workspace()
+        let a = try XCTUnwrap(ws.open(url: aURL))
+        let b = try XCTUnwrap(ws.open(url: bURL))
+        ws.selectedID = a.id
+        a.stack.rotateQuarter(clockwise: true)
+
+        XCTAssertTrue(ws.moveToTrash(a))
+        XCTAssertEqual(asked(), 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: aURL.path))
+        XCTAssertFalse(SidecarStore.exists(for: aURL))
+        XCTAssertFalse(AutosaveStore.shared.exists(for: aURL))
+        XCTAssertEqual(ws.documents.map(\.id), [b.id])
+        XCTAssertEqual(ws.selectedID, b.id)
+        XCTAssertEqual(ws.tool, .hand)
+    }
+
 }

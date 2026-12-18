@@ -169,6 +169,9 @@ struct HelpView: View {
 
     private var shortcutsList: [String] {
         [
+            "H / C / S / R / A / F / I — \(t("switch tool (Move, Crop, Resize, Rotate, Adjustments, Convert, Metadata)"))",
+            "M / Shift+M — \(t("move image to remembered folder / choose folder"))",
+            "Cmd+Delete — \(t("move image to Trash"))",
             "Cmd+O — \(t("deschide imagine"))",
             "Cmd+S — \(t("salveaza peste fisier"))",
             "Cmd+Shift+S — \(t("salveaza ca"))",

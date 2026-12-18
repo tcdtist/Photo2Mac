@@ -7,19 +7,33 @@ import UniformTypeIdentifiers
 enum EditorTool: String, CaseIterable, Identifiable {
     // Annotation tools (text, arrow, rectangle, blur) come after v0.3.0; their
     // icons stay in the bundle, but there is no tool to show until they work.
-    case hand, crop, rotate, tune, resize, convert, info
+    case hand, crop, resize, rotate, tune, convert, info
     var id: String { rawValue }
     var iconName: String { rawValue }
+    var shortcutKey: String {
+        switch self {
+        case .hand:    return "H"
+        case .crop:    return "C"
+        case .resize:  return "S"
+        case .rotate:  return "R"
+        case .tune:    return "A"
+        case .convert: return "F"
+        case .info:    return "I"
+        }
+    }
     var label: String {
         switch self {
         case .hand: return t("Mutare")
         case .crop: return t("Decupare")
+        case .resize: return t("Redimensionare")
         case .rotate: return t("Rotire")
         case .tune: return t("Ajustari")
-        case .resize: return t("Redimensionare")
         case .convert: return t("Convert")
         case .info: return t("Metadate")
         }
+    }
+    var helpText: String {
+        "\(label) (\(shortcutKey))"
     }
 }
 
@@ -31,41 +45,55 @@ struct WorkspaceView: View {
     @State private var forceFitNonce: Int = 0
 
     var body: some View {
-        VStack(spacing: 0) {
-            if !workspace.documents.isEmpty {
-                TabBarView()
-                Divider()
-            }
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                if !workspace.documents.isEmpty {
+                    TabBarView()
+                    Divider()
+                }
 
-            HSplitView {
-                GeometryReader { proxy in
-                    ZStack {
-                        Color(NSColor(white: 0.12, alpha: 1.0))
-                            .ignoresSafeArea()
+                HSplitView {
+                    GeometryReader { proxy in
+                        ZStack {
+                            Color(NSColor(white: 0.12, alpha: 1.0))
+                                .ignoresSafeArea()
 
-                        if let doc = workspace.selected {
-                            CanvasContainer(doc: doc,
-                                            zoom: $zoom,
-                                            initialZoomMode: settings.initialZoomMode,
-                                            tool: workspace.tool,
-                                            comparing: workspace.comparing,
-                                            viewportSize: proxy.size,
-                                            forceFitNonce: forceFitNonce,
-                                            alwaysRefitOnResize: settings.alwaysRefitOnResize)
-                        } else {
-                            EmptyWorkspaceView()
+                            if let doc = workspace.selected {
+                                CanvasContainer(doc: doc,
+                                                zoom: $zoom,
+                                                initialZoomMode: settings.initialZoomMode,
+                                                tool: workspace.tool,
+                                                comparing: workspace.comparing,
+                                                viewportSize: proxy.size,
+                                                forceFitNonce: forceFitNonce,
+                                                alwaysRefitOnResize: settings.alwaysRefitOnResize)
+                            } else {
+                                EmptyWorkspaceView()
+                            }
                         }
                     }
-                }
-                .frame(minWidth: 240, minHeight: 200)
-                .layoutPriority(1)
+                    .frame(minWidth: 240, minHeight: 200)
+                    .layoutPriority(1)
 
-                if showInspector {
-                    InspectorView(zoom: $zoom)
-                        .frame(minWidth: 200, idealWidth: 260, maxWidth: 360)
+                    if showInspector {
+                        InspectorView(zoom: $zoom)
+                            .frame(minWidth: 200, idealWidth: 260, maxWidth: 360)
+                    }
                 }
             }
+
+            if let toast = workspace.statusToast {
+                StatusToastView(toast: toast)
+                    .padding(.bottom, 18)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .allowsHitTesting(false)
+            }
         }
+        .animation(.easeInOut(duration: 0.18), value: workspace.statusToast)
+        .background(
+            WindowShortcutMonitor(workspace: workspace, showInspector: $showInspector)
+                .frame(width: 0, height: 0)
+        )
         .onOpenURL { url in
             workspace.open(url: url)
         }
@@ -81,16 +109,19 @@ struct WorkspaceView: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
-                ForEach(EditorTool.allCases) { t in
+                ForEach(EditorTool.allCases) { tool in
                     Button {
-                        workspace.tool = t
-                        if t == .convert { showInspector = true }
+                        workspace.tool = tool
+                        if tool == .convert { showInspector = true }
                     } label: {
-                        IconifyImage(name: t.iconName, size: 18)
-                            .foregroundStyle(workspace.tool == t ? Color.accentColor : Color.primary)
+                        BadgedToolbarIcon(
+                            iconName: tool.iconName,
+                            shortcutLabel: tool.shortcutKey,
+                            isActive: workspace.tool == tool
+                        )
                     }
-                    .help(t.label)
-                    .disabled(workspace.selected == nil && t != .hand && t != .convert)
+                    .help(tool.helpText)
+                    .disabled(workspace.selected == nil && tool != .hand && tool != .convert)
                 }
 
                 Divider()
@@ -98,6 +129,11 @@ struct WorkspaceView: View {
                 UndoRedoButtons(doc: workspace.selected)
                 EditsListButton(doc: workspace.selected)
                 CompareButton(doc: workspace.selected)
+
+                Divider()
+
+                MoveFolderToolbarControl(workspace: workspace)
+                TrashToolbarButton(workspace: workspace)
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
@@ -144,6 +180,312 @@ struct WorkspaceView: View {
                 }
                 .help(t("Inspector"))
             }
+        }
+    }
+}
+
+/// Renders a toolbar icon with a compact superscript shortcut badge ("keycap")
+/// at the top-right corner so keyboard shortcuts stay immediately visible.
+struct BadgedToolbarIcon: View {
+    let iconName: String
+    let shortcutLabel: String
+    var iconSize: CGFloat = 17
+    var isActive: Bool = false
+
+    private var frameWidth: CGFloat {
+        shortcutLabel.count > 1 ? 34 : 28
+    }
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            IconifyImage(name: iconName, size: iconSize)
+                .foregroundStyle(isActive ? Color.accentColor : Color.primary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                .padding(.leading, 3)
+                .padding(.bottom, 1)
+
+            Text(shortcutLabel)
+                .font(.system(size: 8, weight: .bold, design: .rounded))
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(isActive ? Color.white : Color.secondary)
+                .padding(.horizontal, shortcutLabel.count > 1 ? 3 : 2.5)
+                .frame(minWidth: 12, minHeight: 12)
+                .frame(height: 12)
+                .background(
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                        .fill(isActive
+                              ? Color.accentColor
+                              : Color(NSColor.windowBackgroundColor).opacity(0.95))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                        .strokeBorder(
+                            isActive ? Color.accentColor : Color.primary.opacity(0.22),
+                            lineWidth: 0.6
+                        )
+                )
+        }
+        .frame(width: frameWidth, height: 24)
+    }
+}
+
+struct MoveFolderToolbarControl: View {
+    @ObservedObject var workspace: Workspace
+    @ObservedObject private var settings = AppSettings.shared
+
+    private var moveHelpText: String {
+        if let folder = settings.lastMoveFolderURL {
+            return t("Move to \"%@\" (M) — ⇧M to choose folder", folder.lastPathComponent)
+        }
+        return t("Move to Folder… (M)")
+    }
+
+    var body: some View {
+        HStack(spacing: 1) {
+            Button {
+                workspace.moveSelectedToRememberedOrPickFolder()
+            } label: {
+                BadgedToolbarIcon(
+                    iconName: "folder-move",
+                    shortcutLabel: "M"
+                )
+            }
+            .help(moveHelpText)
+            .disabled(workspace.selected == nil)
+
+            Menu {
+                if let last = settings.lastMoveFolderURL {
+                    Button {
+                        workspace.moveSelectedToRememberedOrPickFolder()
+                    } label: {
+                        Label(t("Move to \"%@\" (M)", last.lastPathComponent), systemImage: "folder.fill")
+                    }
+                    .disabled(workspace.selected == nil)
+                    Divider()
+                }
+
+                Button {
+                    workspace.moveSelectedToNewFolder()
+                } label: {
+                    Label(t("Choose Folder… (⇧M)"), systemImage: "folder.badge.plus")
+                }
+                .disabled(workspace.selected == nil)
+
+                let recents = validRecentFolders
+                if !recents.isEmpty {
+                    Divider()
+                    Section(t("Recent Folders")) {
+                        ForEach(recents, id: \.path) { folderURL in
+                            Button {
+                                if let doc = workspace.selected {
+                                    _ = workspace.move(doc, toFolder: folderURL)
+                                }
+                            } label: {
+                                Label(
+                                    folderURL.lastPathComponent,
+                                    systemImage: folderURL == settings.lastMoveFolderURL
+                                        ? "checkmark.circle.fill"
+                                        : "folder"
+                                )
+                            }
+                            .disabled(workspace.selected == nil)
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 12, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(t("Destination folder options"))
+            .disabled(workspace.selected == nil)
+        }
+    }
+
+    private var validRecentFolders: [URL] {
+        settings.recentMoveFolderURLs.filter { url in
+            var isDir: ObjCBool = false
+            return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
+        }
+    }
+}
+
+struct TrashToolbarButton: View {
+    @ObservedObject var workspace: Workspace
+
+    var body: some View {
+        Button {
+            workspace.trashSelected()
+        } label: {
+            BadgedToolbarIcon(
+                iconName: "trash",
+                shortcutLabel: "⌘⌫"
+            )
+        }
+        .help(t("Move to Trash (⌘⌫)"))
+        .disabled(workspace.selected == nil)
+    }
+}
+
+struct StatusToastView: View {
+    let toast: Workspace.StatusToast
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: toast.icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+            Text(toast.message)
+                .font(.system(size: 12.5, weight: .medium))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(
+            Capsule()
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
+        )
+        .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+    }
+}
+
+/// Window-scoped keyboard shortcut monitor for single-key tool switching,
+/// Move (M / ⇧M), Trash (⌘⌫), and Escape. Safely ignores keystrokes when
+/// typing inside an NSTextView (TextField) or when a modal/sheet is active.
+private struct WindowShortcutMonitor: NSViewRepresentable {
+    let workspace: Workspace
+    @Binding var showInspector: Bool
+
+    final class Coordinator {
+        var workspace: Workspace
+        var showInspector: Binding<Bool>
+        weak var hostView: NSView?
+        var monitor: Any?
+
+        init(workspace: Workspace, showInspector: Binding<Bool>) {
+            self.workspace = workspace
+            self.showInspector = showInspector
+        }
+
+        deinit {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+            }
+        }
+
+        func installIfNeeded() {
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self else { return event }
+                return self.handle(event) ? nil : event
+            }
+        }
+
+        private func handle(_ event: NSEvent) -> Bool {
+            guard let window = hostView?.window,
+                  event.window === window,
+                  window.isKeyWindow,
+                  window.attachedSheet == nil,
+                  NSApp.modalWindow == nil,
+                  !(window.firstResponder is NSTextView),
+                  !event.isARepeat else {
+                return false
+            }
+
+            let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+
+            // Cmd+Backspace (51) or Cmd+ForwardDelete (117) -> Move to Trash.
+            if mods == [.command], (event.keyCode == 51 || event.keyCode == 117) {
+                guard workspace.selected != nil else { return false }
+                NotificationCenter.default.post(name: .photo2MacDismissPopovers, object: nil)
+                workspace.trashSelected()
+                return true
+            }
+
+            // Shift+M -> Choose destination folder & move.
+            if mods == [.shift], event.charactersIgnoringModifiers?.lowercased() == "m" {
+                guard workspace.selected != nil else { return false }
+                NotificationCenter.default.post(name: .photo2MacDismissPopovers, object: nil)
+                workspace.moveSelectedToNewFolder()
+                return true
+            }
+
+            guard mods.isEmpty else { return false }
+
+            // Escape cancels the active tool even if an inspector control has focus.
+            if event.keyCode == 53, workspace.tool != .hand {
+                workspace.cancelTool()
+                return true
+            }
+
+            guard let key = event.charactersIgnoringModifiers?.lowercased() else { return false }
+
+            switch key {
+            case "h":
+                NotificationCenter.default.post(name: .photo2MacDismissPopovers, object: nil)
+                workspace.tool = .hand
+                return true
+            case "c":
+                return switchTool(.crop)
+            case "s":
+                return switchTool(.resize)
+            case "r":
+                return switchTool(.rotate)
+            case "a":
+                return switchTool(.tune)
+            case "f":
+                NotificationCenter.default.post(name: .photo2MacDismissPopovers, object: nil)
+                workspace.tool = .convert
+                showInspector.wrappedValue = true
+                return true
+            case "i":
+                return switchTool(.info)
+            case "m":
+                guard workspace.selected != nil else { return false }
+                NotificationCenter.default.post(name: .photo2MacDismissPopovers, object: nil)
+                workspace.moveSelectedToRememberedOrPickFolder()
+                return true
+            default:
+                return false
+            }
+        }
+
+        private func switchTool(_ tool: EditorTool) -> Bool {
+            guard workspace.selected != nil else { return false }
+            NotificationCenter.default.post(name: .photo2MacDismissPopovers, object: nil)
+            workspace.tool = tool
+            return true
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(workspace: workspace, showInspector: $showInspector)
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        context.coordinator.hostView = view
+        context.coordinator.installIfNeeded()
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.workspace = workspace
+        context.coordinator.showInspector = $showInspector
+        context.coordinator.hostView = nsView
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        if let monitor = coordinator.monitor {
+            NSEvent.removeMonitor(monitor)
+            coordinator.monitor = nil
         }
     }
 }
@@ -574,8 +916,20 @@ struct InspectorView: View {
     var body: some View {
         let tool = workspace.tool
         VStack(alignment: .leading, spacing: 12) {
-            Text(tool.label)
-                .font(.headline)
+            HStack(spacing: 6) {
+                Text(tool.label)
+                    .font(.headline)
+                Spacer()
+                Text(tool.shortcutKey)
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(Color.secondary.opacity(0.14))
+                    )
+            }
 
             Divider()
 
@@ -634,27 +988,40 @@ struct InspectorView: View {
 
             if let doc = workspace.selected {
                 Divider()
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(t("Fisier"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(doc.displayName)
-                        .font(.callout)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
-                    Text(t("Dimensiune"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 4)
-                    Text("\(Int(doc.originalImage.size.width)) x \(Int(doc.originalImage.size.height)) px")
-                        .font(.callout)
-                        .monospacedDigit()
-                    OutputSizeRow(doc: doc)
-                }
+                InspectorFileFooter(doc: doc)
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+private struct InspectorFileFooter: View {
+    @ObservedObject var doc: OpenImage
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(t("Fisier"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(doc.displayName)
+                .font(.callout)
+                .lineLimit(2)
+                .truncationMode(.middle)
+            Text(doc.url.deletingLastPathComponent().lastPathComponent)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Text(t("Dimensiune"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.top, 4)
+            Text("\(Int(doc.originalImage.size.width)) x \(Int(doc.originalImage.size.height)) px")
+                .font(.callout)
+                .monospacedDigit()
+            OutputSizeRow(doc: doc)
+        }
     }
 }
 
@@ -1729,6 +2096,7 @@ struct ResizeInspector: View {
         let h = max(1, Int((base.height * p / 100).rounded()))
         store(ResizeSpec(width: w, height: h, keepsAspect: true))
     }
+
 
     /// A square box: the long side is `n` whatever the crop becomes later.
     private func setLongEdge(_ n: Int) {

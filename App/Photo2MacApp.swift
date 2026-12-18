@@ -187,6 +187,26 @@ struct SaveCommands: Commands {
                 }
             }
             .disabled(workspace.selected == nil)
+
+            Divider()
+
+            Button(t("Move to Folder…")) {
+                NotificationCenter.default.post(name: .photo2MacDismissPopovers, object: nil)
+                workspace.moveSelectedToRememberedOrPickFolder()
+            }
+            .disabled(workspace.selected == nil)
+
+            Button(t("Choose Folder…")) {
+                NotificationCenter.default.post(name: .photo2MacDismissPopovers, object: nil)
+                workspace.moveSelectedToNewFolder()
+            }
+            .disabled(workspace.selected == nil)
+
+            Button(t("Move to Trash")) {
+                NotificationCenter.default.post(name: .photo2MacDismissPopovers, object: nil)
+                workspace.trashSelected()
+            }
+            .disabled(workspace.selected == nil)
         }
     }
 }

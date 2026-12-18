@@ -299,3 +299,35 @@
 "Cauta acum" = "Check Now";
 "Verificarea citeste lista de versiuni de pe cremenescu.ro si nu trimite nimic despre tine sau despre Mac. O actualizare se instaleaza doar dupa ce o accepti." = "The check reads the list of versions from cremenescu.ro and sends nothing about you or your Mac. An update is installed only after you accept it.";
 "Photo2Mac cauta o versiune noua o data pe zi si o instaleaza doar dupa ce accepti. Verificarea se opreste din Preferinte > Actualizari, iar Photo2Mac > Cauta actualizari... o face la cerere." = "Photo2Mac looks for a new version once a day and installs it only after you accept. Turn the check off in Settings > Updates; Photo2Mac > Check for Updates... runs it on demand.";
+
+// MARK: - Move, Trash & Tool Shortcuts
+"Move Image to Folder" = "Move Image to Folder";
+"Move Here" = "Move Here";
+"Move to Folder…" = "Move to Folder…";
+"Move to Folder… (M)" = "Move to Folder… (M)";
+"Move to \"%@\" (M)" = "Move to \"%@\" (M)";
+"Move to \"%@\" (M) — ⇧M to choose folder" = "Move to \"%@\" (M) — ⇧M to choose folder";
+"Choose Folder…" = "Choose Folder…";
+"Choose Folder… (⇧M)" = "Choose Folder… (⇧M)";
+"Recent Folders" = "Recent Folders";
+"Destination folder options" = "Destination folder options";
+"Move to Trash" = "Move to Trash";
+"Move to Trash (⌘⌫)" = "Move to Trash (⌘⌫)";
+"Moved to \"%@\"" = "Moved to \"%@\"";
+"Already in \"%@\"" = "Already in \"%@\"";
+"Moved \"%@\" to Trash" = "Moved \"%@\" to Trash";
+"Folder not found" = "Folder not found";
+"%@ no longer exists." = "%@ no longer exists.";
+"Save changes to %@ before moving?" = "Save changes to %@ before moving?";
+"The file has unsaved edits." = "The file has unsaved edits.";
+"Save & Move" = "Save & Move";
+"Move Without Saving" = "Move Without Saving";
+"%@ already exists in %@." = "%@ already exists in %@.";
+"Choose whether to keep both files or replace the existing one." = "Choose whether to keep both files or replace the existing one.";
+"Keep Both" = "Keep Both";
+"Replace" = "Replace";
+"Could not move %@" = "Could not move %@";
+"Could not move %@ to Trash" = "Could not move %@ to Trash";
+"switch tool (Move, Crop, Resize, Rotate, Adjustments, Convert, Metadata)" = "switch tool (Move, Crop, Resize, Rotate, Adjustments, Convert, Metadata)";
+"move image to remembered folder / choose folder" = "move image to remembered folder / choose folder";
+"move image to Trash" = "move image to Trash";

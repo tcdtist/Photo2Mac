@@ -71,6 +71,8 @@ final class AppSettings: ObservableObject {
     @AppStorage("customCropAspects") var customCropAspectsJSON: String = "[]"
     @AppStorage("defaultCropAspect") var defaultCropAspectKey: String = CropAspect.nineNineteen.storageKey
     @AppStorage("rememberLastCropAspect") var rememberLastCropAspect: Bool = true
+    @AppStorage("lastMoveFolderPath") var lastMoveFolderPath: String = ""
+    @AppStorage("recentMoveFolderPaths") var recentMoveFolderPathsJSON: String = "[]"
 
     var initialZoomMode: InitialZoom {
         get { InitialZoom(rawValue: initialZoomModeRaw) ?? .fit }
@@ -133,5 +135,39 @@ final class AppSettings: ObservableObject {
         guard let data = try? JSONEncoder().encode(list),
               let json = String(data: data, encoding: .utf8) else { return }
         customCropAspectsJSON = json
+    }
+
+    // MARK: - Move destination memory
+
+    var lastMoveFolderURL: URL? {
+        guard !lastMoveFolderPath.isEmpty else { return nil }
+        return URL(fileURLWithPath: lastMoveFolderPath, isDirectory: true).standardizedFileURL
+    }
+
+    var recentMoveFolderURLs: [URL] {
+        guard let data = recentMoveFolderPathsJSON.data(using: .utf8),
+              let paths = try? JSONDecoder().decode([String].self, from: data) else {
+            return []
+        }
+        return paths.map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL }
+    }
+
+    func recordMoveDestination(_ folderURL: URL) {
+        let normalized = folderURL.standardizedFileURL.path
+        lastMoveFolderPath = normalized
+        var paths = recentMoveFolderURLs.map(\.path).filter { $0 != normalized }
+        paths.insert(normalized, at: 0)
+        if paths.count > 5 {
+            paths = Array(paths.prefix(5))
+        }
+        if let data = try? JSONEncoder().encode(paths),
+           let json = String(data: data, encoding: .utf8) {
+            recentMoveFolderPathsJSON = json
+        }
+    }
+
+    func clearMoveHistory() {
+        lastMoveFolderPath = ""
+        recentMoveFolderPathsJSON = "[]"
     }
 }
