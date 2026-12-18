@@ -46,9 +46,11 @@ enum SaveService {
             return written.url
         }
 
+        let originalCreated = XMPStack.creationDate(of: oldURL)
         let mode: SaveMode = AppSettings.shared.saveMode == .sidecar ? .flattened : AppSettings.shared.saveMode
         guard let written = write(doc: doc, to: targetURL, mode: mode, quality: quality) else { return nil }
         guard FileManager.default.fileExists(atPath: targetURL.path) else { return nil }
+        XMPStack.applyCreationDate(originalCreated, to: targetURL)
 
         try? FileManager.default.removeItem(at: oldURL)
         SidecarStore.clear(for: oldURL)
@@ -96,6 +98,7 @@ enum SaveService {
                 }
             }
 
+            let originalCreated = XMPStack.creationDate(of: oldURL)
             let tempDoc = OpenImage(url: oldURL, image: sourceImg, originalFileData: originalData)
             tempDoc.applyRestoredStack(stack, asSaved: true)
             let targetURL = convertedTargetURL(for: oldURL, extension: format.fileExtension)
@@ -105,6 +108,7 @@ enum SaveService {
                 failed += 1
                 continue
             }
+            XMPStack.applyCreationDate(originalCreated, to: targetURL)
             if targetURL.standardizedFileURL != oldURL {
                 try? FileManager.default.removeItem(at: oldURL)
                 SidecarStore.clear(for: oldURL)

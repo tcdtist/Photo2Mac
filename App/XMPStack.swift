@@ -77,6 +77,8 @@ enum XMPStack {
         // Read EVERYTHING from the source before opening the destination: when
         // saving in place the two are the same file, and reading it after
         // ImageIO has taken it for writing is asking for trouble.
+        let inPlace = sourceURL.map { $0.standardizedFileURL == url.standardizedFileURL } ?? false
+        let preservedCreationDate = inPlace ? sourceURL.flatMap { creationDate(of: $0) } : nil
         //
         // The metadata object is built FRESH and the source's foreign XMP is
         // copied onto it tag by tag. Handing ImageIO a
@@ -113,14 +115,27 @@ enum XMPStack {
         writeStandardDescription(md: md, stack: stack)
 
         if (utiType as String) == UTType.webP.identifier {
-            return writeWebP(image: image, metadata: md, to: url, quality: jpegQuality)
+            let ok = writeWebP(image: image, metadata: md, to: url, quality: jpegQuality)
+            if ok { applyCreationDate(preservedCreationDate, to: url) }
+            return ok
         }
 
         guard let dest = CGImageDestinationCreateWithURL(
             url as CFURL, utiType, 1, nil
         ) else { return false }
         CGImageDestinationAddImageAndMetadata(dest, image, md, options as CFDictionary)
-        return CGImageDestinationFinalize(dest)
+        let ok = CGImageDestinationFinalize(dest)
+        if ok { applyCreationDate(preservedCreationDate, to: url) }
+        return ok
+    }
+
+    static func creationDate(of url: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.creationDate] as? Date
+    }
+
+    static func applyCreationDate(_ date: Date?, to url: URL) {
+        guard let date else { return }
+        try? FileManager.default.setAttributes([.creationDate: date], ofItemAtPath: url.path)
     }
 
     private static func writeWebP(image: CGImage,

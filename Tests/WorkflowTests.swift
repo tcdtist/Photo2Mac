@@ -534,4 +534,24 @@ final class WorkflowTests: XCTestCase {
         XCTAssertEqual(ws.tool, .hand)
     }
 
+
+    func testSaveAndConvertPreserveCreationDate() throws {
+        let pastDate = Date(timeIntervalSince1970: 1_600_000_000)
+        let pngURL = try fixture("dated.png")
+        try FileManager.default.setAttributes([.creationDate: pastDate], ofItemAtPath: pngURL.path)
+
+        let img = try XCTUnwrap(NSImage(contentsOf: pngURL))
+        let doc = OpenImage(url: pngURL, image: img)
+        doc.stack.rotateQuarter(clockwise: true)
+
+        let convertedURL = try XCTUnwrap(SaveService.convertAndReplace(doc: doc, to: .webp))
+        let convertedCreated = try XCTUnwrap(XMPStack.creationDate(of: convertedURL))
+        XCTAssertEqual(convertedCreated.timeIntervalSince1970, pastDate.timeIntervalSince1970, accuracy: 2.0)
+
+        doc.stack.adjustments.brightness = 0.2
+        _ = try XCTUnwrap(SaveService.saveInPlace(doc: doc))
+        let webpInPlaceCreated = try XCTUnwrap(XMPStack.creationDate(of: convertedURL))
+        XCTAssertEqual(webpInPlaceCreated.timeIntervalSince1970, pastDate.timeIntervalSince1970, accuracy: 2.0)
+    }
+
 }
