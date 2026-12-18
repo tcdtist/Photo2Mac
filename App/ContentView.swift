@@ -1937,7 +1937,8 @@ struct ResizeInspector: View {
     private var keepsAspect: Bool { doc.stack.resize?.keepsAspect ?? true }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 12) {
             Picker("", selection: $usePercent) {
                 Text(t("Pixeli")).tag(false)
                 Text(t("Procent")).tag(true)
@@ -1999,25 +2000,109 @@ struct ResizeInspector: View {
                 Text(t("Latura lunga"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 6)], alignment: .leading, spacing: 6) {
-                    ForEach([(1200, "1200"), (1920, "1920"), (2560, "2K (2560)"), (3840, "4K (3840)")], id: \.0) { n, label in
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 6)], alignment: .leading, spacing: 6) {
+                    ForEach([
+                        (1200, "1200"),
+                        (1920, "1920"),
+                        (2048, t("Social (2048)")),
+                        (2400, t("Phone (2400)")),
+                        (2560, "2K (2560)"),
+                        (3840, "4K (3840)"),
+                    ], id: \.0) { n, label in
                         Button(label) { setLongEdge(n) }
                     }
                 }
                 .controlSize(.small)
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(t("Upscale factor"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(t("Upscale factor"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if settings.upscaleMaxLongEdge > 0 {
+                        Text(t("Cap %d px", settings.upscaleMaxLongEdge))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 HStack(spacing: 6) {
                     ForEach([2, 3, 4], id: \.self) { factor in
-                        Button("\(factor)×") { setPercent(Double(factor * 100)) }
+                        Button("\(factor)×") { setCappedScaleFactor(factor) }
                     }
                 }
                 .controlSize(.small)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(t("Max upscale cap"))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Picker("", selection: Binding(
+                        get: { settings.upscaleCapPreset },
+                        set: { settings.upscaleCapPreset = $0 }
+                    )) {
+                        ForEach(UpscaleCapPreset.allCases) { preset in
+                            Text(preset.label).tag(preset)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                }
             }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(t("Storage & Quality (Android)"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(t("Phone Preset")) {
+                        settings.applyAndroidPhonePreset()
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption2)
+                }
+
+                HStack {
+                    Text(t("Max file size"))
+                        .font(.caption)
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { settings.targetFileSizeLimit },
+                        set: { settings.targetFileSizeLimit = $0 }
+                    )) {
+                        ForEach(TargetFileSizeLimit.allCases) { lim in
+                            Text(lim.label).tag(lim)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 138)
+                    .controlSize(.small)
+                }
+
+                HStack(spacing: 6) {
+                    Text(t("Quality"))
+                        .font(.caption)
+                    Slider(value: $settings.saveQuality, in: 0.5...1.0, step: 0.02)
+                        .controlSize(.small)
+                    Text("\(Int((settings.saveQuality * 100).rounded()))%")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 36, alignment: .trailing)
+                }
+
+                Toggle(t("Convert large PNG/TIFF to %@ on Save", settings.smartLossyFormat.shortLabel),
+                       isOn: $settings.autoConvertLargeLossless)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+            }
+            .padding(8)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.secondary.opacity(0.08))
+            )
 
             Toggle(t("Auto-save after Crop & Resize"), isOn: $settings.autoSaveAfterCrop)
                 .toggleStyle(.checkbox)
@@ -2092,6 +2177,7 @@ struct ResizeInspector: View {
             }
             .disabled(doc.stack.resize == nil)
             .padding(.top, 4)
+            }
         }
     }
 
@@ -2132,6 +2218,14 @@ struct ResizeInspector: View {
         store(ResizeSpec(width: w, height: h, keepsAspect: true))
     }
 
+    private func setCappedScaleFactor(_ factor: Int) {
+        let result = EditGeometry.cappedPercentResizeSpec(
+            base: base,
+            percent: Double(factor * 100),
+            maxLongEdge: settings.upscaleMaxLongEdge
+        )
+        store(result.spec)
+    }
 
     /// A square box: the long side is `n` whatever the crop becomes later.
     private func setLongEdge(_ n: Int) {
@@ -2319,6 +2413,40 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Toggle(t("Auto-save after Crop & Resize"), isOn: $settings.autoSaveAfterCrop)
+                Picker(t("Max file size"), selection: Binding(
+                    get: { settings.targetFileSizeLimit },
+                    set: { settings.targetFileSizeLimit = $0 }
+                )) {
+                    ForEach(TargetFileSizeLimit.allCases) { lim in
+                        Text(lim.label).tag(lim)
+                    }
+                }
+                HStack {
+                    Text(t("Lossy quality (JPEG / WebP / HEIC)"))
+                    Spacer()
+                    Text("\(Int((settings.saveQuality * 100).rounded()))%")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                Slider(value: $settings.saveQuality, in: 0.5...1.0, step: 0.02)
+                Picker(t("Max upscale cap"), selection: Binding(
+                    get: { settings.upscaleCapPreset },
+                    set: { settings.upscaleCapPreset = $0 }
+                )) {
+                    ForEach(UpscaleCapPreset.allCases) { preset in
+                        Text(preset.label).tag(preset)
+                    }
+                }
+                Toggle(t("Convert large PNG/TIFF to %@ on Save", settings.smartLossyFormat.shortLabel),
+                       isOn: $settings.autoConvertLargeLossless)
+                Picker(t("Smart mobile format"), selection: Binding(
+                    get: { settings.smartLossyFormat },
+                    set: { settings.smartLossyFormat = $0 }
+                )) {
+                    ForEach([ImageFormat.webp, .jpeg, .heic]) { fmt in
+                        Text(fmt.label).tag(fmt)
+                    }
+                }
                 Toggle(t("Auto-convert on Save & Crop"), isOn: $settings.autoConvertOnSave)
                 Picker(t("Convert target format"), selection: Binding(
                     get: { settings.convertFormat },

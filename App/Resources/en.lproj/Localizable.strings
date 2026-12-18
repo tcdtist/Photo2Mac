@@ -416,3 +416,23 @@
 "Keep Case" = "Keep Case";
 "lowercase" = "lowercase";
 "UPPERCASE" = "UPPERCASE";
+
+// MARK: - Android Phone Resize & Smart Compression
+"Social / Compact (2048 px)" = "Social / Compact (2048 px)";
+"Android Phone (2400 px)" = "Android Phone (2400 px)";
+"2K / Tablet (2560 px)" = "2K / Tablet (2560 px)";
+"4K / Mac Retina (3840 px)" = "4K / Mac Retina (3840 px)";
+"Unlimited (Raw ×)" = "Unlimited (Raw ×)";
+"No limit" = "No limit";
+"≤ 1 MB (Android)" = "≤ 1 MB (Android)";
+"Social (2048)" = "Social (2048)";
+"Phone (2400)" = "Phone (2400)";
+"Cap %d px" = "Cap %d px";
+"Max upscale cap" = "Max upscale cap";
+"Storage & Quality (Android)" = "Storage & Quality (Android)";
+"Phone Preset" = "Phone Preset";
+"Max file size" = "Max file size";
+"Quality" = "Quality";
+"Convert large PNG/TIFF to %@ on Save" = "Convert large PNG/TIFF to %@ on Save";
+"Lossy quality (JPEG / WebP / HEIC)" = "Lossy quality (JPEG / WebP / HEIC)";
+"Smart mobile format" = "Smart mobile format";

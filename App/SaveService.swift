@@ -18,15 +18,27 @@ enum SaveService {
     /// replaces the original file with `convertFormat`.
     @discardableResult
     static func saveInPlace(doc: OpenImage) -> URL? {
-        if AppSettings.shared.autoConvertOnSave {
+        let settings = AppSettings.shared
+        if settings.autoConvertOnSave {
             return convertAndReplace(
                 doc: doc,
-                to: AppSettings.shared.convertFormat,
-                quality: CGFloat(AppSettings.shared.convertQuality))
+                to: settings.convertFormat,
+                quality: CGFloat(settings.convertQuality))
+        }
+        if settings.autoConvertLargeLossless,
+           settings.saveMode != .sidecar,
+           ["png", "tif", "tiff", "bmp"].contains(doc.url.pathExtension.lowercased()) {
+            let outSize = EditGeometry.outputSize(for: doc.stack, sourceSize: doc.originalImage.size)
+            if Int(outSize.width) * Int(outSize.height) >= 900_000 {
+                return convertAndReplace(
+                    doc: doc,
+                    to: settings.smartLossyFormat,
+                    quality: CGFloat(settings.saveQuality))
+            }
         }
         // Best-effort version snapshot before overwrite.
         _ = try? NSFileVersion.addOfItem(at: doc.url, withContentsOf: doc.url)
-        guard let written = write(doc: doc, to: doc.url) else { return nil }
+        guard let written = write(doc: doc, to: doc.url, quality: CGFloat(settings.saveQuality)) else { return nil }
         doc.markSaved()
         return written.url
     }
@@ -193,7 +205,7 @@ enum SaveService {
     static func write(doc: OpenImage, to url: URL,
                       mode: SaveMode = AppSettings.shared.saveMode,
                       stack: EditStack? = nil,
-                      quality: CGFloat = 0.92,
+                      quality: CGFloat = CGFloat(AppSettings.shared.saveQuality),
                       isExport: Bool = false) -> Written? {
         let stack = stack ?? doc.stack
         let inPlace = url.standardizedFileURL == doc.url.standardizedFileURL
@@ -278,9 +290,13 @@ enum SaveService {
                 SavedState.sha256Hex(originalBytes)
         }
 
+        let maxBytes = (effectiveMode == .embeddedOriginal || isExport)
+            ? 0
+            : max(0, AppSettings.shared.maxOutputFileSizeKB) * 1024
         let ok = XMPStack.write(
             stack: stack, image: cg, to: url, utiType: uti,
-            sourceURL: doc.url, extraTags: extraTags, jpegQuality: quality)
+            sourceURL: doc.url, extraTags: extraTags,
+            jpegQuality: quality, maxFileSizeBytes: maxBytes)
         if !ok {
             NSAlert.fail(t("Scrierea fisierului a esuat la %@.", url.lastPathComponent))
                 .runModal()

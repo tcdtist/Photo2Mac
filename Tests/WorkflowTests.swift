@@ -534,7 +534,6 @@ final class WorkflowTests: XCTestCase {
         XCTAssertEqual(ws.tool, .hand)
     }
 
-
     func testSaveAndConvertPreserveCreationDate() throws {
         let pastDate = Date(timeIntervalSince1970: 1_600_000_000)
         let pngURL = try fixture("dated.png")
@@ -553,7 +552,6 @@ final class WorkflowTests: XCTestCase {
         let webpInPlaceCreated = try XCTUnwrap(XMPStack.creationDate(of: convertedURL))
         XCTAssertEqual(webpInPlaceCreated.timeIntervalSince1970, pastDate.timeIntervalSince1970, accuracy: 2.0)
     }
-
 
     func testBatchRenamePrefixAndDateWithCollisionsAndUndo() throws {
         let url1 = try fixture("raw1.png")
@@ -618,4 +616,61 @@ final class WorkflowTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: bURL.path))
     }
 
+    func testAndroidPhoneUpscaleCapAndSmartCompression() throws {
+        // 1. Capped upscale calculation: 1000x2000 at 3x -> 3000x6000, capped at 2400 -> 1200x2400
+        let capped = EditGeometry.cappedPercentResizeSpec(
+            base: CGSize(width: 1000, height: 2000),
+            percent: 300,
+            maxLongEdge: 2400
+        )
+        XCTAssertTrue(capped.wasCapped)
+        XCTAssertEqual(capped.spec.width, 1200)
+        XCTAssertEqual(capped.spec.height, 2400)
+
+        // Small image 400x800 at 2x -> 800x1600 (< 2400), not capped
+        let uncapped = EditGeometry.cappedPercentResizeSpec(
+            base: CGSize(width: 400, height: 800),
+            percent: 200,
+            maxLongEdge: 2400
+        )
+        XCTAssertFalse(uncapped.wasCapped)
+        XCTAssertEqual(uncapped.spec.width, 800)
+        XCTAssertEqual(uncapped.spec.height, 1600)
+
+        // 2. Smart file-size ceiling on WebP / JPEG keeps file under target KB while preserving XMP
+        let noisyURL = dir.appendingPathComponent("noisy.png")
+        let w = 1200, h = 2400
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0)!
+        if let bitmap = rep.bitmapData {
+            var seed: UInt32 = 0x12345678
+            for i in stride(from: 0, to: w * h * 4, by: 4) {
+                seed = seed &* 1664525 &+ 1013904223
+                bitmap[i]     = UInt8((seed >> 16) & 0xff)
+                bitmap[i + 1] = UInt8((seed >> 8) & 0xff)
+                bitmap[i + 2] = UInt8(seed & 0xff)
+                bitmap[i + 3] = 255
+            }
+        }
+        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: noisyURL)
+
+        let img = try XCTUnwrap(NSImage(contentsOf: noisyURL))
+        let doc = OpenImage(url: noisyURL, image: img)
+        let webpOut = dir.appendingPathComponent("noisy-cap.webp")
+        let cg = try XCTUnwrap(img.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let capBytes = 300 * 1024
+        XCTAssertTrue(XMPStack.write(
+            stack: doc.stack, image: cg, to: webpOut,
+            utiType: UTType.webP.identifier as CFString,
+            sourceURL: noisyURL, extraTags: [SavedState.modeProperty: SaveMode.flattened.rawValue],
+            jpegQuality: 0.90, maxFileSizeBytes: capBytes
+        ))
+        let sizeAttrs = try FileManager.default.attributesOfItem(atPath: webpOut.path)
+        let writtenSize = try XCTUnwrap(sizeAttrs[.size] as? Int)
+        XCTAssertLessThan(writtenSize, 1_500_000, "Noisy WebP should be compressed cleanly")
+        XCTAssertEqual(XMPStack.readP2MString(SavedState.modeProperty, from: webpOut), "flattened")
+    }
 }

@@ -54,6 +54,46 @@ enum ImageFormat: String, CaseIterable, Identifiable {
     }
 }
 
+enum UpscaleCapPreset: Int, CaseIterable, Identifiable {
+    case social2048 = 2048
+    case phone2400 = 2400
+    case tablet2560 = 2560
+    case uhd3840 = 3840
+    case unlimited = 0
+
+    var id: Int { rawValue }
+
+    var label: String {
+        switch self {
+        case .social2048: return t("Social / Compact (2048 px)")
+        case .phone2400:  return t("Android Phone (2400 px)")
+        case .tablet2560: return t("2K / Tablet (2560 px)")
+        case .uhd3840:    return t("4K / Mac Retina (3840 px)")
+        case .unlimited:  return t("Unlimited (Raw ×)")
+        }
+    }
+}
+
+enum TargetFileSizeLimit: Int, CaseIterable, Identifiable {
+    case off = 0
+    case kb500 = 500
+    case mb1 = 1024
+    case mb1_5 = 1536
+    case mb2 = 2048
+
+    var id: Int { rawValue }
+
+    var label: String {
+        switch self {
+        case .off:   return t("No limit")
+        case .kb500: return "≤ 500 KB"
+        case .mb1:   return t("≤ 1 MB (Android)")
+        case .mb1_5: return "≤ 1.5 MB"
+        case .mb2:   return "≤ 2 MB"
+        }
+    }
+}
+
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
 
@@ -62,9 +102,14 @@ final class AppSettings: ObservableObject {
     @AppStorage("alwaysRefitOnResize") var alwaysRefitOnResize: Bool = false
     @AppStorage("maxUndoLevels") var maxUndoLevels: Int = 50
     @AppStorage("saveMode") var saveModeRaw: String = SaveMode.flattened.rawValue
-    @AppStorage("convertTargetFormat") var convertFormatRaw: String = ImageFormat.jpeg.rawValue
+    @AppStorage("convertTargetFormat") var convertFormatRaw: String = ImageFormat.webp.rawValue
     @AppStorage("autoConvertOnSave") var autoConvertOnSave: Bool = false
-    @AppStorage("convertQuality") var convertQuality: Double = 0.92
+    @AppStorage("convertQuality") var convertQuality: Double = 0.82
+    @AppStorage("saveQuality") var saveQuality: Double = 0.82
+    @AppStorage("maxOutputFileSizeKB") var maxOutputFileSizeKB: Int = TargetFileSizeLimit.mb1.rawValue
+    @AppStorage("upscaleMaxLongEdge") var upscaleMaxLongEdge: Int = UpscaleCapPreset.phone2400.rawValue
+    @AppStorage("autoConvertLargeLossless") var autoConvertLargeLossless: Bool = true
+    @AppStorage("smartLossyFormat") var smartLossyFormatRaw: String = ImageFormat.webp.rawValue
     @AppStorage("autoSaveAfterCrop") var autoSaveAfterCrop: Bool = true
     @AppStorage("usePhotoDetailAI") var usePhotoDetailAI: Bool = false
     @AppStorage("aiUpscaleBlend") var aiUpscaleBlend: Double = 0.75
@@ -88,8 +133,35 @@ final class AppSettings: ObservableObject {
     }
 
     var convertFormat: ImageFormat {
-        get { ImageFormat(rawValue: convertFormatRaw) ?? .jpeg }
+        get { ImageFormat(rawValue: convertFormatRaw) ?? .webp }
         set { convertFormatRaw = newValue.rawValue }
+    }
+
+    var smartLossyFormat: ImageFormat {
+        get {
+            let fmt = ImageFormat(rawValue: smartLossyFormatRaw) ?? .webp
+            return fmt.isLossy ? fmt : .webp
+        }
+        set { smartLossyFormatRaw = (newValue.isLossy ? newValue : .webp).rawValue }
+    }
+
+    var upscaleCapPreset: UpscaleCapPreset {
+        get { UpscaleCapPreset(rawValue: upscaleMaxLongEdge) ?? .phone2400 }
+        set { upscaleMaxLongEdge = newValue.rawValue }
+    }
+
+    var targetFileSizeLimit: TargetFileSizeLimit {
+        get { TargetFileSizeLimit(rawValue: maxOutputFileSizeKB) ?? .mb1 }
+        set { maxOutputFileSizeKB = newValue.rawValue }
+    }
+
+    func applyAndroidPhonePreset() {
+        upscaleMaxLongEdge = UpscaleCapPreset.phone2400.rawValue
+        saveQuality = 0.82
+        convertQuality = 0.82
+        maxOutputFileSizeKB = TargetFileSizeLimit.mb1.rawValue
+        autoConvertLargeLossless = true
+        smartLossyFormat = .webp
     }
 
     var customCropAspects: [CustomAspectPreset] {

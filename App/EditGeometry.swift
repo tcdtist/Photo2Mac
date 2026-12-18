@@ -77,4 +77,24 @@ public enum EditGeometry {
         guard let r = stack.resize else { return pre }
         return resizedSize(r, from: pre)
     }
+
+    /// Compute a proportional `ResizeSpec` for `percent` (e.g. 200 = 2x),
+    /// optionally clamping the resulting long edge to `maxLongEdge` pixels
+    /// when `maxLongEdge > 0`.
+    public static func cappedPercentResizeSpec(base: CGSize,
+                                               percent: Double,
+                                               maxLongEdge: Int) -> (spec: ResizeSpec, wasCapped: Bool) {
+        let rawW = max(1.0, base.width * percent / 100.0)
+        let rawH = max(1.0, base.height * percent / 100.0)
+        let long = max(rawW, rawH)
+        if maxLongEdge > 0, long > CGFloat(maxLongEdge) {
+            let k = CGFloat(maxLongEdge) / long
+            let cw = max(1, Int((rawW * k).rounded()))
+            let ch = max(1, Int((rawH * k).rounded()))
+            return (ResizeSpec(width: cw, height: ch, keepsAspect: true), true)
+        }
+        return (ResizeSpec(width: max(1, Int(rawW.rounded())),
+                           height: max(1, Int(rawH.rounded())),
+                           keepsAspect: true), false)
+    }
 }

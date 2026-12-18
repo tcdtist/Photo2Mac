@@ -68,7 +68,8 @@ enum XMPStack {
                       utiType: CFString,
                       sourceURL: URL? = nil,
                       extraTags: [String: String] = [:],
-                      jpegQuality: CGFloat = 0.92) -> Bool {
+                      jpegQuality: CGFloat = 0.92,
+                      maxFileSizeBytes: Int = 0) -> Bool {
         guard let data = try? JSONEncoder().encode(stack),
               let json = String(data: data, encoding: .utf8) else {
             return false
@@ -115,7 +116,21 @@ enum XMPStack {
         writeStandardDescription(md: md, stack: stack)
 
         if (utiType as String) == UTType.webP.identifier {
-            let ok = writeWebP(image: image, metadata: md, to: url, quality: jpegQuality)
+            let ok = writeWebP(image: image, metadata: md, to: url, quality: jpegQuality, maxFileSizeBytes: maxFileSizeBytes)
+            if ok { applyCreationDate(preservedCreationDate, to: url) }
+            return ok
+        }
+
+        if maxFileSizeBytes > 0 && isLossyUTI(utiType) {
+            let ok = writeImageIOWithSizeCap(
+                image: image,
+                metadata: md,
+                utiType: utiType,
+                baseOptions: options,
+                initialQuality: jpegQuality,
+                maxFileSizeBytes: maxFileSizeBytes,
+                to: url
+            )
             if ok { applyCreationDate(preservedCreationDate, to: url) }
             return ok
         }
@@ -127,6 +142,73 @@ enum XMPStack {
         let ok = CGImageDestinationFinalize(dest)
         if ok { applyCreationDate(preservedCreationDate, to: url) }
         return ok
+    }
+
+    private static func isLossyUTI(_ utiType: CFString) -> Bool {
+        let s = utiType as String
+        return s == UTType.jpeg.identifier
+            || s == UTType.heic.identifier
+            || s == UTType.heif.identifier
+            || s == UTType.webP.identifier
+            || s == "public.avif"
+    }
+
+    private static func encodeImageIOData(image: CGImage,
+                                          metadata md: CGMutableImageMetadata,
+                                          utiType: CFString,
+                                          options: [CFString: Any]) -> Data? {
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, utiType, 1, nil) else { return nil }
+        CGImageDestinationAddImageAndMetadata(dest, image, md, options as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return out as Data
+    }
+
+    private static func writeImageIOWithSizeCap(image: CGImage,
+                                               metadata md: CGMutableImageMetadata,
+                                               utiType: CFString,
+                                               baseOptions: [CFString: Any],
+                                               initialQuality: CGFloat,
+                                               maxFileSizeBytes: Int,
+                                               to url: URL) -> Bool {
+        guard let data = encodeWithSizeCap(initialQuality: initialQuality, maxFileSizeBytes: maxFileSizeBytes, encode: { q in
+            var opts = baseOptions
+            opts[kCGImageDestinationLossyCompressionQuality] = q
+            return encodeImageIOData(image: image, metadata: md, utiType: utiType, options: opts)
+        }) else { return false }
+        return (try? data.write(to: url, options: .atomic)) != nil
+    }
+
+    private static func encodeWithSizeCap(initialQuality: CGFloat,
+                                          maxFileSizeBytes: Int,
+                                          encode: (CGFloat) -> Data?) -> Data? {
+        let startQ = min(max(initialQuality, 0.3), 1.0)
+        guard let initialData = encode(startQ) else { return nil }
+        if maxFileSizeBytes <= 0 || initialData.count <= maxFileSizeBytes {
+            return initialData
+        }
+
+        let minQ: CGFloat = 0.40
+        guard startQ > minQ else { return initialData }
+        guard let floorData = encode(minQ) else { return initialData }
+        if floorData.count >= maxFileSizeBytes {
+            return floorData
+        }
+
+        var low = minQ
+        var high = startQ
+        var bestUnderCap = floorData
+        for _ in 0..<5 {
+            let mid = (low + high) / 2.0
+            guard let candidate = encode(mid) else { break }
+            if candidate.count <= maxFileSizeBytes {
+                bestUnderCap = candidate
+                low = mid
+            } else {
+                high = mid
+            }
+        }
+        return bestUnderCap
     }
 
     static func creationDate(of url: URL) -> Date? {
@@ -141,7 +223,8 @@ enum XMPStack {
     private static func writeWebP(image: CGImage,
                                   metadata md: CGMutableImageMetadata,
                                   to url: URL,
-                                  quality: CGFloat) -> Bool {
+                                  quality: CGFloat,
+                                  maxFileSizeBytes: Int = 0) -> Bool {
         let width = image.width
         let height = image.height
         guard width > 0, height > 0 else { return false }
@@ -173,6 +256,21 @@ enum XMPStack {
             idx += 4
         }
 
+        let xmpData = CGImageMetadataCreateXMPData(md, nil) as Data?
+        guard let data = encodeWithSizeCap(initialQuality: quality, maxFileSizeBytes: maxFileSizeBytes, encode: { q in
+            encodeWebPData(rgba: rgba, width: width, height: height, bytesPerRow: bytesPerRow, quality: q, xmpData: xmpData)
+        }) else {
+            return false
+        }
+        return (try? data.write(to: url, options: .atomic)) != nil
+    }
+
+    private static func encodeWebPData(rgba: [UInt8],
+                                       width: Int,
+                                       height: Int,
+                                       bytesPerRow: Int,
+                                       quality: CGFloat,
+                                       xmpData: Data?) -> Data? {
         var encodedPtr: UnsafeMutablePointer<UInt8>?
         let encodedSize: Int = rgba.withUnsafeBufferPointer { buf in
             guard let base = buf.baseAddress else { return 0 }
@@ -183,11 +281,11 @@ enum XMPStack {
                 return WebPEncodeRGBA(base, Int32(width), Int32(height), Int32(bytesPerRow), q, &encodedPtr)
             }
         }
-        guard encodedSize > 0, let encodedPtr else { return false }
+        guard encodedSize > 0, let encodedPtr else { return nil }
         defer { WebPFree(encodedPtr) }
 
         var rawWebP = WebPData(bytes: encodedPtr, size: encodedSize)
-        if let xmpData = CGImageMetadataCreateXMPData(md, nil) as Data?,
+        if let xmpData,
            let mux = WebPMuxCreate(&rawWebP, 0) {
             defer { WebPMuxDelete(mux) }
             let setOK = xmpData.withUnsafeBytes { buf -> WebPMuxError in
@@ -204,13 +302,12 @@ enum XMPStack {
                    let bytes = assembled.bytes {
                     let finalData = Data(bytes: bytes, count: assembled.size)
                     WebPDataClear(&assembled)
-                    return (try? finalData.write(to: url, options: .atomic)) != nil
+                    return finalData
                 }
             }
         }
 
-        let fallbackData = Data(bytes: encodedPtr, count: encodedSize)
-        return (try? fallbackData.write(to: url, options: .atomic)) != nil
+        return Data(bytes: encodedPtr, count: encodedSize)
     }
 
     /// Namespaces we do NOT copy from the source:

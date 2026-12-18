@@ -397,3 +397,23 @@
 "Keep Case" = "Pastreaza";
 "lowercase" = "minuscule";
 "UPPERCASE" = "MAJUSCULE";
+
+// Android Phone Resize & Smart Compression
+"Social / Compact (2048 px)" = "Social / Compact (2048 px)";
+"Android Phone (2400 px)" = "Telefon Android (2400 px)";
+"2K / Tablet (2560 px)" = "2K / Tableta (2560 px)";
+"4K / Mac Retina (3840 px)" = "4K / Mac Retina (3840 px)";
+"Unlimited (Raw ×)" = "Nelimitat (× brut)";
+"No limit" = "Fara limita";
+"≤ 1 MB (Android)" = "≤ 1 MB (Android)";
+"Social (2048)" = "Social (2048)";
+"Phone (2400)" = "Telefon (2400)";
+"Cap %d px" = "Limita %d px";
+"Max upscale cap" = "Limita maxima la marire";
+"Storage & Quality (Android)" = "Spatiu si calitate (Android)";
+"Phone Preset" = "Preset Telefon";
+"Max file size" = "Marime maxima fisier";
+"Quality" = "Calitate";
+"Convert large PNG/TIFF to %@ on Save" = "Converteste PNG/TIFF mari in %@ la salvare";
+"Lossy quality (JPEG / WebP / HEIC)" = "Calitate compresie (JPEG / WebP / HEIC)";
+"Smart mobile format" = "Format optimizat mobil";
