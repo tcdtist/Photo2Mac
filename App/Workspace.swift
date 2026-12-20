@@ -541,14 +541,45 @@ final class Workspace: ObservableObject {
         }
     }
 
+    /// Small LRU cache keeping up to 3 recently edited documents (with their
+    /// original image + undo/redo stacks) so paging away or closing and
+    /// reopening a tab still allows Cmd+Z Undo.
+    private static let maxRecentHistoryDocs = 3
+    private var recentHistoryDocs: [OpenImage] = []
+
+    private func stashHistoryDoc(_ doc: OpenImage) {
+        guard doc.history.canUndo || doc.history.canRedo else { return }
+        let std = doc.url.standardizedFileURL
+        recentHistoryDocs.removeAll { $0.url.standardizedFileURL == std }
+        recentHistoryDocs.append(doc)
+        if recentHistoryDocs.count > Self.maxRecentHistoryDocs {
+            recentHistoryDocs.removeFirst(recentHistoryDocs.count - Self.maxRecentHistoryDocs)
+        }
+    }
+
+    private func popHistoryDoc(for url: URL) -> OpenImage? {
+        let std = url.standardizedFileURL
+        guard let i = recentHistoryDocs.firstIndex(where: { $0.url.standardizedFileURL == std }) else {
+            return nil
+        }
+        return recentHistoryDocs.remove(at: i)
+    }
+
     /// Modal alerts go through here so tests can answer them.
     var presentAlert: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
 
     @discardableResult
     func open(url: URL) -> OpenImage? {
-        if let existing = documents.first(where: { $0.url == url }) {
+        let std = url.standardizedFileURL
+        if let existing = documents.first(where: { $0.url.standardizedFileURL == std }) {
             selectedID = existing.id
             return existing
+        }
+        if FileManager.default.fileExists(atPath: url.path),
+           let cached = popHistoryDoc(for: url) {
+            documents.append(cached)
+            selectedID = cached.id
+            return cached
         }
         guard let doc = makeDocument(for: url) else { return nil }
         documents.append(doc)
@@ -706,8 +737,15 @@ final class Workspace: ObservableObject {
             open(url: url)
             return
         }
-        guard let next = makeDocument(for: url) else { return }
+        let next: OpenImage
+        if let cached = popHistoryDoc(for: url) {
+            next = cached
+        } else {
+            guard let fresh = makeDocument(for: url) else { return }
+            next = fresh
+        }
         Self.endSession(of: tool, on: doc)
+        stashHistoryDoc(doc)
         documents[i] = next
         selectedID = next.id
     }
@@ -772,6 +810,7 @@ final class Workspace: ObservableObject {
         guard resolveUnsaved([doc]) else { return }
         let wasSelected = selectedID == doc.id
         if wasSelected { Self.endSession(of: tool, on: doc) }
+        stashHistoryDoc(doc)
         let closedURL = doc.url
         documents.remove(at: idx)
         recentlyClosedURLs.removeAll { $0.standardizedFileURL == closedURL.standardizedFileURL }
@@ -1024,6 +1063,7 @@ final class Workspace: ObservableObject {
         if cachedFolderURL == dir.standardizedFileURL {
             cachedFolderImages.removeAll { $0.standardizedFileURL == url }
         }
+        recentHistoryDocs.removeAll { $0.url.standardizedFileURL == url }
 
         let wasSelected = selectedID == doc.id
         if wasSelected {
