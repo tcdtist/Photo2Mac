@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install xcodegen
+        run: |
+          curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip -o /tmp/xcodegen.zip
+          unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen-dist
+          (cd /tmp/xcodegen-dist/xcodegen && ./install.sh)
+          rm -rf /tmp/xcodegen.zip /tmp/xcodegen-dist
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Run full test suite
+        run: |
+          xcodebuild test \
+            -project Photo2Mac.xcodeproj \
+            -scheme Photo2Mac \
+            -destination "platform=macOS" \
+            CODE_SIGN_IDENTITY="-"
