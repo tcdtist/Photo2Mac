@@ -156,6 +156,14 @@ struct WorkspaceView: View {
                 .help(t("Batch Rename… (B)"))
             }
             ToolbarItemGroup(placement: .primaryAction) {
+                if let pos = workspace.currentSiblingPosition(), pos.total > 1 {
+                    FolderPagerControl(workspace: workspace, index: pos.index, total: pos.total)
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.14))
+                        .frame(width: 1, height: 14)
+                        .padding(.horizontal, 4)
+                }
+
                 Button {
                     zoom = max(0.05, zoom / 1.25)
                 } label: { IconifyImage(name: "zoom-out", size: 16) }
@@ -206,6 +214,51 @@ struct WorkspaceView: View {
 
 /// Renders a toolbar icon with a compact superscript shortcut badge ("keycap")
 /// at the top-right corner so keyboard shortcuts stay immediately visible.
+/// Compact folder pager (`‹ 12 / 1867 ›`) placed next to the zoom stepper.
+struct FolderPagerControl: View {
+    @ObservedObject var workspace: Workspace
+    let index: Int
+    let total: Int
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button {
+                workspace.openSibling(offset: -1)
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(index <= 1)
+            .help(t("Previous image (← / ⌘[)"))
+
+            Text(verbatim: "\(index) / \(total)")
+                .font(.system(size: 11.5, weight: .medium))
+                .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 2)
+
+            Button {
+                workspace.openSibling(offset: 1)
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(index >= total)
+            .help(t("Next image (→ / ⌘])"))
+        }
+        .padding(.leading, 4)
+        .padding(.trailing, 2)
+    }
+}
+
 struct BadgedToolbarIcon: View {
     let iconName: String
     let shortcutLabel: String

@@ -593,6 +593,24 @@ final class Workspace: ObservableObject {
 
     // MARK: - Folder navigation
 
+    private var cachedFolderURL: URL?
+    private var cachedFolderImages: [URL] = []
+
+    /// Cached sibling lookup so paging through folders with thousands of images
+    /// avoids re-reading and sorting the directory on every arrow press.
+    private func siblingImages(in dir: URL, containing current: URL) -> [URL] {
+        let stdDir = dir.standardizedFileURL
+        let stdCurrent = current.standardizedFileURL
+        if cachedFolderURL == stdDir,
+           cachedFolderImages.contains(where: { $0.standardizedFileURL == stdCurrent }) {
+            return cachedFolderImages
+        }
+        let fresh = Self.images(in: stdDir)
+        cachedFolderURL = stdDir
+        cachedFolderImages = fresh
+        return fresh
+    }
+
     /// Images in `dir`, in Finder's order.
     static func images(in dir: URL) -> [URL] {
         let exts: Set<String> = ["jpg", "jpeg", "png", "heic", "heif", "tif", "tiff",
@@ -605,13 +623,23 @@ final class Workspace: ObservableObject {
                 == .orderedAscending }
     }
 
+    /// 1-based position of the selected document within its folder, using the
+    /// cached sibling list so the toolbar counter updates with zero disk I/O.
+    func currentSiblingPosition() -> (index: Int, total: Int)? {
+        guard let doc = selected else { return nil }
+        let list = siblingImages(in: doc.url.deletingLastPathComponent(), containing: doc.url)
+        let me = doc.url.standardizedFileURL
+        guard let idx = list.firstIndex(where: { $0.standardizedFileURL == me }) else { return nil }
+        return (idx + 1, list.count)
+    }
+
     /// Open the previous (-1) or next (+1) image in the selected document's
     /// folder. It replaces the current tab when that tab has nothing unsaved,
     /// so paging through a folder does not pile up tabs; otherwise it opens
     /// in a new one.
     func openSibling(offset: Int) {
         guard let doc = selected else { return }
-        let list = Self.images(in: doc.url.deletingLastPathComponent())
+        let list = siblingImages(in: doc.url.deletingLastPathComponent(), containing: doc.url)
         let me = doc.url.standardizedFileURL
         guard let idx = list.firstIndex(where: { $0.standardizedFileURL == me }) else { return }
         let target = idx + offset
