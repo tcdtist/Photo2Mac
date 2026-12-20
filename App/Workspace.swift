@@ -452,6 +452,7 @@ final class Workspace: ObservableObject {
         doc.commitChange {
             doc.stack.blurRegions.append(region)
         }
+        SaveService.saveInPlace(doc: doc)
     }
 
     func removeLastBlurRegion() {
@@ -459,6 +460,7 @@ final class Workspace: ObservableObject {
         doc.commitChange {
             doc.stack.blurRegions.removeLast()
         }
+        SaveService.saveInPlace(doc: doc)
     }
 
     func removeBlurRegion(id: UUID) {
@@ -466,6 +468,7 @@ final class Workspace: ObservableObject {
         doc.commitChange {
             doc.stack.blurRegions.removeAll { $0.id == id }
         }
+        SaveService.saveInPlace(doc: doc)
     }
 
     func clearBlurRegions() {
@@ -473,6 +476,7 @@ final class Workspace: ObservableObject {
         doc.commitChange {
             doc.stack.blurRegions.removeAll()
         }
+        SaveService.saveInPlace(doc: doc)
     }
 
     /// Leaving a tool without Apply/Cancel keeps its edits (they are already
