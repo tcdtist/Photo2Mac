@@ -78,7 +78,7 @@ struct WorkspaceView: View {
 
                     if showInspector {
                         InspectorView(zoom: $zoom)
-                            .frame(minWidth: 200, idealWidth: 260, maxWidth: 360)
+                            .frame(width: 340)
                     }
                 }
             }
