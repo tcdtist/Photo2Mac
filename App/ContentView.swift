@@ -2165,6 +2165,7 @@ struct ResizeInspector: View {
                 Text(t("Latura lunga"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                let currentLongEdge = Int(max(base.width, base.height).rounded())
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 6)], alignment: .leading, spacing: 6) {
                     ForEach([
                         (1200, "1200"),
@@ -2175,7 +2176,12 @@ struct ResizeInspector: View {
                         (2560, "2K (2560)"),
                         (3840, "4K (3840)"),
                     ], id: \.0) { n, label in
+                        let isDownscale = n < currentLongEdge
                         Button(label) { setLongEdge(n) }
+                            .disabled(isDownscale)
+                            .help(isDownscale
+                                ? t("Disabled: image is already %d px on the long edge.", currentLongEdge)
+                                : t("Resize long edge to %d px.", n))
                     }
                 }
                 .controlSize(.small)
