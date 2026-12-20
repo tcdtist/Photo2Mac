@@ -5,15 +5,14 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum EditorTool: String, CaseIterable, Identifiable {
-    // Annotation tools (text, arrow, rectangle, blur) come after v0.3.0; their
-    // icons stay in the bundle, but there is no tool to show until they work.
-    case hand, crop, resize, rotate, tune, convert, info
+    case hand, crop, blur, resize, rotate, tune, convert, info
     var id: String { rawValue }
     var iconName: String { rawValue }
     var shortcutKey: String {
         switch self {
         case .hand:    return "H"
         case .crop:    return "C"
+        case .blur:    return "X"
         case .resize:  return "S"
         case .rotate:  return "R"
         case .tune:    return "A"
@@ -25,6 +24,7 @@ enum EditorTool: String, CaseIterable, Identifiable {
         switch self {
         case .hand: return t("Mutare")
         case .crop: return t("Decupare")
+        case .blur: return t("Blur")
         case .resize: return t("Redimensionare")
         case .rotate: return t("Rotire")
         case .tune: return t("Ajustari")
@@ -510,6 +510,8 @@ private struct WindowShortcutMonitor: NSViewRepresentable {
                 return true
             case "c":
                 return switchTool(.crop)
+            case "x":
+                return switchTool(.blur)
             case "s":
                 return switchTool(.resize)
             case "r":
@@ -699,6 +701,15 @@ struct CanvasContainer: View {
                         forceFitNonce: forceFitNonce,
                         alwaysRefitOnResize: alwaysRefitOnResize,
                         cropEditState: comparing ? nil : doc.cropEdit,
+                        blurShape: workspace.blurShape,
+                        onAddBlurRegion: { norm in
+                            workspace.addBlurRegion(
+                                x: Double(norm.origin.x),
+                                y: Double(norm.origin.y),
+                                width: Double(norm.size.width),
+                                height: Double(norm.size.height)
+                            )
+                        },
                         onRotate: { delta in
                             // Trackpad rotate (Rotate tool only): accumulate
                             // into the live angle, clamped, rounded to 0.01°.
@@ -1048,6 +1059,14 @@ struct InspectorView: View {
                         CropInspector(doc: doc)
                     } else {
                         Text(t("Deschide o imagine pentru decupare."))
+                            .foregroundStyle(.secondary)
+                            .font(.callout)
+                    }
+                case .blur:
+                    if let doc = workspace.selected {
+                        BlurInspector(doc: doc)
+                    } else {
+                        Text(t("Open an image to blur regions."))
                             .foregroundStyle(.secondary)
                             .font(.callout)
                     }
@@ -1581,6 +1600,98 @@ private struct CropInspectorActive: View {
             }
             .help(t("Reseteaza dreptunghiul la imaginea intreaga"))
             .padding(.top, 4)
+        }
+    }
+}
+
+struct BlurInspector: View {
+    @EnvironmentObject var workspace: Workspace
+    @ObservedObject var doc: OpenImage
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(t("Drag on the image to blur a region. Multiple regions are supported."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(t("Shape"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Picker("", selection: $workspace.blurShape) {
+                    Text(t("Rectangle")).tag(BlurShape.rect)
+                    Text(t("Ellipse")).tag(BlurShape.ellipse)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(t("Blur Strength"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(verbatim: "\(Int(workspace.blurRadius.rounded())) px")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
+                }
+                Slider(value: $workspace.blurRadius, in: 6...60, step: 1)
+            }
+
+            Divider()
+
+            HStack {
+                Text(t("Regions"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(verbatim: "\(doc.stack.blurRegions.count)")
+                    .font(.caption.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+
+            if !doc.stack.blurRegions.isEmpty {
+                VStack(spacing: 4) {
+                    ForEach(Array(doc.stack.blurRegions.enumerated()), id: \.element.id) { idx, region in
+                        HStack(spacing: 8) {
+                            Image(systemName: region.shape == .ellipse ? "circle.dashed" : "rectangle.dashed")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                            Text(verbatim: "#\(idx + 1) · \(region.shape == .ellipse ? "Ellipse" : "Rect") · \(Int(region.radius.rounded())) px")
+                                .font(.system(size: 11.5))
+                                .monospacedDigit()
+                            Spacer()
+                            Button {
+                                workspace.removeBlurRegion(id: region.id)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help(t("Remove region"))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Button(t("Undo Last")) {
+                        workspace.removeLastBlurRegion()
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    Button(t("Clear All")) {
+                        workspace.clearBlurRegions()
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
         }
     }
 }

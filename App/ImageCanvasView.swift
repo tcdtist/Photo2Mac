@@ -29,6 +29,20 @@ final class CanvasNSView: NSView {
     var panEnabled: Bool = true {
         didSet { window?.invalidateCursorRects(for: self) }
     }
+    var blurDrawEnabled: Bool = false {
+        didSet {
+            if !blurDrawEnabled {
+                blurDragStart = nil
+                blurDragCurrent = nil
+            }
+            window?.invalidateCursorRects(for: self)
+            needsDisplay = true
+        }
+    }
+    var blurShape: BlurShape = .rect
+    var onAddBlurRegion: ((CGRect) -> Void)?
+    private var blurDragStart: CGPoint?
+    private var blurDragCurrent: CGPoint?
     /// When non-nil, draw a crop overlay and forward drags to the crop edit state.
     var cropEditState: CropEditState? {
         didSet {
@@ -183,6 +197,8 @@ final class CanvasNSView: NSView {
         }
         if panEnabled {
             NSCursor.openHand.set()
+        } else if blurDrawEnabled {
+            NSCursor.crosshair.set()
         } else {
             NSCursor.arrow.set()
         }
@@ -204,6 +220,8 @@ final class CanvasNSView: NSView {
 
         if panEnabled {
             NSCursor.openHand.set()
+        } else if blurDrawEnabled {
+            NSCursor.crosshair.set()
         } else {
             NSCursor.arrow.set()
         }
@@ -269,6 +287,20 @@ final class CanvasNSView: NSView {
                 return
             }
         }
+        // Blur draw mode: start a normalized selection rect inside the image.
+        if blurDrawEnabled, imageDrawRect.width > 0, imageDrawRect.height > 0 {
+            let p = convert(event.locationInWindow, from: nil)
+            let clamped = CGPoint(
+                x: max(imageDrawRect.minX, min(imageDrawRect.maxX, p.x)),
+                y: max(imageDrawRect.minY, min(imageDrawRect.maxY, p.y))
+            )
+            blurDragStart = clamped
+            blurDragCurrent = clamped
+            isDragging = true
+            NSCursor.crosshair.set()
+            needsDisplay = true
+            return
+        }
         guard panEnabled else { return }
         isDragging = true
         NSCursor.closedHand.set()
@@ -280,6 +312,16 @@ final class CanvasNSView: NSView {
         if let crop = cropEditState, let handle = activeCropHandle {
             let p = convert(event.locationInWindow, from: nil)
             applyCropDrag(handle: handle, currentCanvasPoint: p, crop: crop)
+            return
+        }
+        if blurDrawEnabled, blurDragStart != nil {
+            let p = convert(event.locationInWindow, from: nil)
+            let clamped = CGPoint(
+                x: max(imageDrawRect.minX, min(imageDrawRect.maxX, p.x)),
+                y: max(imageDrawRect.minY, min(imageDrawRect.maxY, p.y))
+            )
+            blurDragCurrent = clamped
+            needsDisplay = true
             return
         }
         guard panEnabled,
@@ -308,6 +350,29 @@ final class CanvasNSView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if blurDrawEnabled, let start = blurDragStart, let end = blurDragCurrent {
+            blurDragStart = nil
+            blurDragCurrent = nil
+            isDragging = false
+            needsDisplay = true
+            if imageDrawRect.width > 0, imageDrawRect.height > 0 {
+                let minX = min(start.x, end.x)
+                let minY = min(start.y, end.y)
+                let maxX = max(start.x, end.x)
+                let maxY = max(start.y, end.y)
+                let norm = CGRect(
+                    x: (minX - imageDrawRect.minX) / imageDrawRect.width,
+                    y: (minY - imageDrawRect.minY) / imageDrawRect.height,
+                    width: (maxX - minX) / imageDrawRect.width,
+                    height: (maxY - minY) / imageDrawRect.height
+                )
+                if norm.width > 0.005, norm.height > 0.005 {
+                    onAddBlurRegion?(norm)
+                }
+            }
+            NSCursor.crosshair.set()
+            return
+        }
         if activeCropHandle != nil {
             activeCropHandle = nil
             isDragging = false
@@ -380,6 +445,25 @@ final class CanvasNSView: NSView {
 
         if let crop = cropEditState {
             drawCropOverlay(crop: crop, in: rect)
+        }
+        if blurDrawEnabled, let start = blurDragStart, let end = blurDragCurrent {
+            let dragRect = CGRect(
+                x: min(start.x, end.x),
+                y: min(start.y, end.y),
+                width: abs(end.x - start.x),
+                height: abs(end.y - start.y)
+            )
+            if dragRect.width > 1, dragRect.height > 1 {
+                let path = (blurShape == .ellipse)
+                    ? NSBezierPath(ovalIn: dragRect)
+                    : NSBezierPath(roundedRect: dragRect, xRadius: min(dragRect.width, dragRect.height) * 0.06, yRadius: min(dragRect.width, dragRect.height) * 0.06)
+                NSColor.white.withAlphaComponent(0.18).setFill()
+                path.fill()
+                path.lineWidth = 1.5
+                path.setLineDash([5, 4], count: 2, phase: 0)
+                NSColor.white.withAlphaComponent(0.95).setStroke()
+                path.stroke()
+            }
         }
     }
 
@@ -670,6 +754,8 @@ struct ImageCanvasView: NSViewRepresentable {
     let alwaysRefitOnResize: Bool
     /// Active crop editing state, or nil if not in crop mode.
     let cropEditState: CropEditState?
+    var blurShape: BlurShape = .rect
+    var onAddBlurRegion: ((CGRect) -> Void)? = nil
     /// Called with an incremental clockwise-positive degree delta from the
     /// trackpad two-finger rotate gesture (only while the Rotate tool is on).
     var onRotate: ((CGFloat) -> Void)? = nil
@@ -718,6 +804,9 @@ struct ImageCanvasView: NSViewRepresentable {
         let canvas = CanvasNSView()
         canvas.image = image
         canvas.panEnabled = (tool == .hand)
+        canvas.blurDrawEnabled = (tool == .blur)
+        canvas.blurShape = blurShape
+        canvas.onAddBlurRegion = onAddBlurRegion
         canvas.rotationEnabled = (tool == .rotate)
         canvas.onRotateCommit = onRotate
         canvas.onKey = onKey
@@ -773,6 +862,9 @@ struct ImageCanvasView: NSViewRepresentable {
         coord.parent = self
 
         canvas.panEnabled = (tool == .hand)
+        canvas.blurDrawEnabled = (tool == .blur)
+        canvas.blurShape = blurShape
+        canvas.onAddBlurRegion = onAddBlurRegion
         canvas.rotationEnabled = (tool == .rotate)
         canvas.onRotateCommit = onRotate
         canvas.onKey = onKey

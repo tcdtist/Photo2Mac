@@ -124,10 +124,77 @@ public enum ImageRenderer {
             ci = applyAdjustments(adj, to: ci)
         }
 
+        if !stack.blurRegions.isEmpty {
+            ci = applyBlurRegions(stack.blurRegions, to: ci)
+        }
+
         if let spec = stack.resize {
             ci = resize(ci, to: EditGeometry.resizedSize(spec, from: ci.extent.size))
         }
         return ci
+    }
+
+    /// Composite Gaussian-blurred regions onto `image` using normalized
+    /// top-left coordinates (`BlurRegion`). Clamps before blurring to avoid
+    /// darkened edge fringes.
+    private static func applyBlurRegions(_ regions: [BlurRegion], to image: CIImage) -> CIImage {
+        let ext = image.extent
+        let w = Int(ext.width.rounded())
+        let h = Int(ext.height.rounded())
+        guard w > 0, h > 0 else { return image }
+
+        let gray = CGColorSpaceCreateDeviceGray()
+        var current = image
+        for region in regions {
+            guard region.width > 0.001, region.height > 0.001 else { continue }
+            guard let ctx = CGContext(data: nil,
+                                      width: w,
+                                      height: h,
+                                      bitsPerComponent: 8,
+                                      bytesPerRow: w,
+                                      space: gray,
+                                      bitmapInfo: CGImageAlphaInfo.none.rawValue) else {
+                continue
+            }
+            ctx.setFillColor(gray: 0, alpha: 1)
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+
+            // CGContext origin is bottom-left; flip normalized top-left y.
+            let rx = CGFloat(region.x) * CGFloat(w)
+            let rw = CGFloat(region.width) * CGFloat(w)
+            let rh = CGFloat(region.height) * CGFloat(h)
+            let ry = (1.0 - CGFloat(region.y) - CGFloat(region.height)) * CGFloat(h)
+            let rect = CGRect(x: rx, y: ry, width: rw, height: rh)
+
+            ctx.setFillColor(gray: 1, alpha: 1)
+            switch region.shape {
+            case .rect:
+                let corner = min(rw, rh) * 0.06
+                let path = CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
+                ctx.addPath(path)
+                ctx.fillPath()
+            case .ellipse:
+                ctx.fillEllipse(in: rect)
+            }
+
+            guard let maskCG = ctx.makeImage() else { continue }
+            let maskCI = CIImage(cgImage: maskCG)
+                .transformed(by: CGAffineTransform(translationX: ext.minX, y: ext.minY))
+
+            let blur = CIFilter.gaussianBlur()
+            blur.inputImage = current.clampedToExtent()
+            blur.radius = Float(max(1.0, region.radius))
+            guard let blurred = blur.outputImage?.cropped(to: ext) else { continue }
+
+            let blend = CIFilter.blendWithMask()
+            blend.inputImage = blurred
+            blend.backgroundImage = current
+            blend.maskImage = maskCI
+            if let composed = blend.outputImage?.cropped(to: ext) {
+                current = composed
+            }
+        }
+        return current
     }
 
     /// Resample to `target` pixels. When upscaling, uses MetalFX + CAS as the

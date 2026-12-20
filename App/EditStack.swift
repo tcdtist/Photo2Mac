@@ -36,6 +36,8 @@ public struct EditStack: Codable, Equatable {
     public var adjustments: Adjustments = Adjustments()
     /// Final scaling, applied after everything else.
     public var resize: ResizeSpec? = nil
+    /// Non-destructive censor/blur regions (rectangles or ellipses).
+    public var blurRegions: [BlurRegion] = []
 
     public init() {}
 
@@ -45,11 +47,12 @@ public struct EditStack: Codable, Equatable {
             && !flipHorizontal && !flipVertical
             && adjustments.isNeutral
             && resize == nil
+            && blurRegions.isEmpty
     }
 
     private enum CodingKeys: String, CodingKey {
         case crop, cropBasisDegrees, rotateDegrees, flipHorizontal, flipVertical
-        case adjustments, resize
+        case adjustments, resize, blurRegions
     }
 
     public init(from decoder: Decoder) throws {
@@ -61,6 +64,7 @@ public struct EditStack: Codable, Equatable {
         flipVertical = try c.decodeIfPresent(Bool.self, forKey: .flipVertical) ?? false
         adjustments = try c.decodeIfPresent(Adjustments.self, forKey: .adjustments) ?? Adjustments()
         resize = try c.decodeIfPresent(ResizeSpec.self, forKey: .resize)
+        blurRegions = try c.decodeIfPresent([BlurRegion].self, forKey: .blurRegions) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -72,6 +76,7 @@ public struct EditStack: Codable, Equatable {
         try c.encode(flipVertical, forKey: .flipVertical)
         try c.encode(adjustments, forKey: .adjustments)
         try c.encodeIfPresent(resize, forKey: .resize)
+        if !blurRegions.isEmpty { try c.encode(blurRegions, forKey: .blurRegions) }
     }
 
     // MARK: - Geometry operations as the user sees them
@@ -227,5 +232,39 @@ public struct ResizeSpec: Codable, Equatable {
 
     public init(width: Int, height: Int, keepsAspect: Bool = true) {
         self.width = width; self.height = height; self.keepsAspect = keepsAspect
+    }
+}
+
+public enum BlurShape: String, Codable, Equatable, CaseIterable, Identifiable {
+    case rect
+    case ellipse
+    public var id: String { rawValue }
+}
+
+/// Normalized censor/blur region (0...1), origin top-left over the image
+/// after flip, rotate, and crop.
+public struct BlurRegion: Codable, Equatable, Identifiable {
+    public var id: UUID
+    public var shape: BlurShape
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+    public var radius: Double
+
+    public init(id: UUID = UUID(),
+                shape: BlurShape = .rect,
+                x: Double,
+                y: Double,
+                width: Double,
+                height: Double,
+                radius: Double = 24) {
+        self.id = id
+        self.shape = shape
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.radius = radius
     }
 }

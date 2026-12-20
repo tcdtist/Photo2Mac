@@ -436,6 +436,45 @@ final class Workspace: ObservableObject {
 
     // MARK: - Tools
 
+    @Published var blurShape: BlurShape = .rect
+    @Published var blurRadius: Double = 24.0
+
+    func addBlurRegion(x: Double, y: Double, width: Double, height: Double) {
+        guard let doc = selected, width > 0.005, height > 0.005 else { return }
+        let region = BlurRegion(
+            shape: blurShape,
+            x: max(0, min(1, x)),
+            y: max(0, min(1, y)),
+            width: max(0.005, min(1, width)),
+            height: max(0.005, min(1, height)),
+            radius: blurRadius
+        )
+        doc.commitChange {
+            doc.stack.blurRegions.append(region)
+        }
+    }
+
+    func removeLastBlurRegion() {
+        guard let doc = selected, !doc.stack.blurRegions.isEmpty else { return }
+        doc.commitChange {
+            doc.stack.blurRegions.removeLast()
+        }
+    }
+
+    func removeBlurRegion(id: UUID) {
+        guard let doc = selected else { return }
+        doc.commitChange {
+            doc.stack.blurRegions.removeAll { $0.id == id }
+        }
+    }
+
+    func clearBlurRegions() {
+        guard let doc = selected, !doc.stack.blurRegions.isEmpty else { return }
+        doc.commitChange {
+            doc.stack.blurRegions.removeAll()
+        }
+    }
+
     /// Leaving a tool without Apply/Cancel keeps its edits (they are already
     /// visible) — except crop, whose rectangle is only a proposal until Apply.
     private static func endSession(of tool: EditorTool, on doc: OpenImage?) {
@@ -443,7 +482,7 @@ final class Workspace: ObservableObject {
         switch tool {
         case .crop: doc.cancelCropEdit()
         case .rotate, .tune, .resize: doc.commitSession()
-        case .hand, .convert, .info: break
+        case .hand, .blur, .convert, .info: break
         }
     }
 
@@ -452,7 +491,7 @@ final class Workspace: ObservableObject {
         switch tool {
         case .crop: doc.beginCropEdit()
         case .rotate, .tune, .resize: doc.beginSession()
-        case .hand, .convert, .info: break
+        case .hand, .blur, .convert, .info: break
         }
     }
 
