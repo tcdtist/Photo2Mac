@@ -52,6 +52,11 @@ enum SaveService {
         let oldURL = doc.url.standardizedFileURL
         let targetURL = convertedTargetURL(for: oldURL, extension: format.fileExtension)
         if targetURL.standardizedFileURL == oldURL {
+            // Avoid redundant lossy re-encoding when the file is already in
+            // the target format and has no unsaved edits.
+            if !doc.isDirty {
+                return oldURL
+            }
             _ = try? NSFileVersion.addOfItem(at: oldURL, withContentsOf: oldURL)
             guard let written = write(doc: doc, to: oldURL, quality: quality) else { return nil }
             doc.markSaved()
@@ -94,26 +99,34 @@ enum SaveService {
                 continue
             }
 
+            let saved = SavedState.resolve(for: oldURL)
+            var stack = EditStack()
+            var embeddedOriginal: Data?
+            if case .editable(let s, let embedded) = saved {
+                stack = s
+                embeddedOriginal = embedded
+            }
+            let targetURL = convertedTargetURL(for: oldURL, extension: format.fileExtension)
+            // Skip redundant re-encoding when the file already matches the
+            // target format and has no pending non-destructive edits.
+            if targetURL.standardizedFileURL == oldURL && stack == EditStack() {
+                continue
+            }
+
             guard let img = NSImage(contentsOf: oldURL), img.isValid else {
                 failed += 1
                 continue
             }
-            let saved = SavedState.resolve(for: oldURL)
             var sourceImg = img
             var originalData: Data?
-            var stack = EditStack()
-            if case .editable(let s, let embedded) = saved {
-                stack = s
-                if let embedded, let orig = NSImage(data: embedded) {
-                    sourceImg = orig
-                    originalData = embedded
-                }
+            if let embedded = embeddedOriginal, let orig = NSImage(data: embedded) {
+                sourceImg = orig
+                originalData = embedded
             }
 
             let originalCreated = XMPStack.creationDate(of: oldURL)
             let tempDoc = OpenImage(url: oldURL, image: sourceImg, originalFileData: originalData)
             tempDoc.applyRestoredStack(stack, asSaved: true)
-            let targetURL = convertedTargetURL(for: oldURL, extension: format.fileExtension)
             let mode: SaveMode = AppSettings.shared.saveMode == .sidecar ? .flattened : AppSettings.shared.saveMode
             guard write(doc: tempDoc, to: targetURL, mode: mode, quality: quality) != nil,
                   FileManager.default.fileExists(atPath: targetURL.path) else {
