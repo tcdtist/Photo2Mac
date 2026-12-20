@@ -21,12 +21,12 @@
 
 Personal fork of [cremenescu/Photo2Mac](https://github.com/cremenescu/Photo2Mac) tailored for fast, everyday image editing on Apple Silicon:
 
-- **Non-destructive editing** — live Core Image pipeline with crop, rotate, flip, color tune, resize, and XMP-backed edit history.
+- **Non-destructive editing** — live Core Image pipeline with crop, blur/censor regions (rectangle & ellipse), rotate, flip, color tune, resize, and XMP-backed edit history.
 - **Custom crop ratios** — built-in presets plus user-defined `W:H` ratios with quick apply.
 - **Resize & upscaling** — pixel/percent resize, MetalFX + Contrast Adaptive Sharpening, optional CoreML detail blend, and configurable output caps.
-- **Format conversion & size control** — native WebP encoding (`libwebp`), JPEG/PNG/HEIC/TIFF support, quality controls, and metadata preservation.
+- **Format conversion & size control** — native WebP encoding (`libwebp`), JPEG/PNG/HEIC/TIFF support, quality controls, metadata preservation, and smart skip to avoid redundant lossy re-encoding.
 - **Batch rename & quick organize** — token-based renaming with live preview/undo, move-to-folder, and trash actions.
-- **Fast single-key workflow** — keyboard shortcuts for switching tools and paging through folders.
+- **Fast folder paging** — cached sibling lookup, compact toolbar pager (`‹ 1 / N ›`), and keyboard shortcuts for switching tools and stepping through large folders.
 
 ---
 
@@ -34,11 +34,11 @@ Personal fork of [cremenescu/Photo2Mac](https://github.com/cremenescu/Photo2Mac)
 
 | Key | Action |
 | --- | --- |
-| `H` / `C` / `S` / `R` | Hand · Crop · Resize · Rotate |
+| `H` / `C` / `X` / `S` / `R` | Hand · Crop · Blur · Resize · Rotate |
 | `A` / `F` / `I` | Tune · Convert · Info |
 | `M` / `⌘⌫` | Move to folder · Move to Trash |
 | `B` | Batch rename |
-| `←` / `→` | Previous / next image in folder |
+| `←` / `→` or `⌘[` / `⌘]` | Previous / next image in folder |
 | `⌘S` / `⇧⌘E` | Save · Export |
 | `⌘W` / `⇧⌘T` | Close tab · Reopen closed tab |
 | `⌘Z` / `⇧⌘Z` | Undo / Redo |
