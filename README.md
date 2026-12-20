@@ -1,135 +1,61 @@
+<div align="center">
+
 # Photo2Mac
 
-A native macOS image editor — simple, fast, **non-destructive**.
+**Lightweight native macOS image editor — fast crop, resize & upscaling, format conversion, batch rename, and quick file organization.**
 
-> [In Romanian / In romana](README.ro.md)
+[![Platform](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](https://github.com/tcdtist/Photo2Mac)
+[![Engine](https://img.shields.io/badge/Engine-Core_Image_·_MetalFX-5A67D8)](https://developer.apple.com/metal/)
+[![Bundle](https://img.shields.io/badge/App_Size-~22_MB-2ea44f)](./AGENTS.md)
+[![License](https://img.shields.io/badge/License-GPL--2.0-blue.svg)](./LICENSE)
 
-## Links
+<img src="./docs/screenshots/cover.png" alt="Photo2Mac native macOS window showing the image canvas, quick tool toolbar, and resize sidebar" width="880" />
 
-- Landing page: <https://cremenescu.ro/en/photo2mac/> (Romanian: <https://cremenescu.ro/ro/photo2mac/>)
-- Latest release `.dmg`: <https://github.com/cremenescu/Photo2Mac/releases/latest>
-- Issue tracker: <https://github.com/cremenescu/Photo2Mac/issues>
-- XMP edit-stack format: [`docs/XMP.md`](docs/XMP.md)
+[**Highlights**](#highlights) · [**Shortcuts**](#quick-shortcuts) · [**Quickstart**](#quickstart) · [**License**](#license)
 
-## Status
+</div>
 
-In development — `v0.3.0-alpha` (phase 1: single-image editor).
+---
 
-The pixels of the original file are never touched until you Save. Every
-adjustment (crop, rotate, flip, brightness, contrast, saturation,
-exposure, resize) lives on an `EditStack` that is rendered live by Core
-Image.
+## Highlights
 
-What Save then does to the file is **your choice**, in Settings, because
-the honest answers differ:
+Personal fork of [cremenescu/Photo2Mac](https://github.com/cremenescu/Photo2Mac) tailored for fast, everyday image editing on Apple Silicon:
 
-| Mode | Cmd+S writes | Other apps see | Can you undo it later? |
-|------|--------------|----------------|------------------------|
-| **Save what you see** (default) | the edited image | your edits | open the file in Preview, File ▸ Revert To (macOS keeps the previous version) |
-| **Never modify the original** | a `.p2m` file beside it | the *unedited* original | yes, always |
-| **Keep the original inside** | the edited image, carrying the original | your edits | yes, always (file is ~2× larger) |
+- **Non-destructive editing** — live Core Image pipeline with crop, rotate, flip, color tune, resize, and XMP-backed edit history.
+- **Custom crop ratios** — built-in presets plus user-defined `W:H` ratios with quick apply.
+- **Resize & upscaling** — pixel/percent resize, MetalFX + Contrast Adaptive Sharpening, optional CoreML detail blend, and configurable output caps.
+- **Format conversion & size control** — native WebP encoding (`libwebp`), JPEG/PNG/HEIC/TIFF support, quality controls, and metadata preservation.
+- **Batch rename & quick organize** — token-based renaming with live preview/undo, move-to-folder, and trash actions.
+- **Fast single-key workflow** — keyboard shortcuts for switching tools and paging through folders.
 
-The setting controls how files are **written**; each file records how it
-was written, so a file is always **read** the way it was saved. Changing
-the mode never invalidates anything already on disk.
+---
 
-Saving preserves the source's EXIF, GPS, copyright and colour profile.
+## Quick Shortcuts
 
-## Screenshots
+| Key | Action |
+| --- | --- |
+| `H` / `C` / `S` / `R` | Hand · Crop · Resize · Rotate |
+| `A` / `F` / `I` | Tune · Convert · Info |
+| `M` / `⌘⌫` | Move to folder · Move to Trash |
+| `B` | Batch rename |
+| `←` / `→` | Previous / next image in folder |
+| `⌘S` / `⇧⌘E` | Save · Export |
+| `⌘Z` / `⇧⌘Z` | Undo / Redo |
 
-![Tune — brightness / contrast / saturation / exposure with a live histogram](docs/screenshots/tune.png)
+---
 
-![Crop — 8 handles, rule-of-thirds grid and an aspect-ratio picker](docs/screenshots/crop.png)
+## Quickstart
 
-![Rotate — presets, a precise angle field with stepper arrows, two-finger trackpad rotation and a zoom slider](docs/screenshots/rotate.png)
-
-![Welcome screen — recent files and drag-and-drop](docs/screenshots/welcome.png)
-
-<sub>Sample image is a synthetic gradient generated for the screenshots — not a real photo.</sub>
-
-## Features in the alpha
-
-- **Non-destructive editing** with a live Core Image pipeline (Metal-
-  backed).
-- **Crop** with 8 handles (corners + edges) and an aspect-ratio picker
-  (Original, 1:1, 4:3, 3:2, 16:9, ..., Free). Return applies, Escape
-  cancels. A crop stays on its subject when you rotate afterwards.
-- **Rotate** with ±90° presets, a 0.01° slider, a precise angle field and
-  two-finger trackpad rotation; **Flip** H / V of the image as displayed.
-- **Tune** with brightness / contrast / saturation / exposure sliders
-  and a live histogram (Luminance / RGB / R / G / B).
-- **Resize** to pixels or a percentage, with proportions kept, and
-  long-edge presets (1920 / 1200 / 800). It is the last step of the stack,
-  so it can be changed or removed at any time.
-- **Before / after**: hold the toolbar button or the `\` key.
-- **Edits list** popover in the toolbar, with per-row revert.
-- **Save** (Cmd+S) in one of three modes, chosen in Settings (see the
-  table above); **Save As** (Cmd+Shift+S) moves the document to the new
-  file; **Export** (Cmd+Shift+E) writes a copy in JPEG, PNG, HEIC or TIFF
-  with a chosen quality and maximum size. Source EXIF, GPS, copyright and
-  ICC profile are carried across.
-- **Unsaved changes** show as a dot in the tab; closing a tab, the window
-  or the app asks first. Unsaved edits are also autosaved in
-  `~/Library/Application Support/Photo2Mac/` and offered back after a
-  crash, as long as the file has not changed since.
-- **Folder paging**: ← / → on the image, or Cmd+[ / Cmd+], opens the
-  previous / next image in the same folder.
-- **Welcome screen** with recent files, **Metadata viewer** (EXIF +
-  Photo2Mac XMP status).
-- **Bilingual UI** (English default + Romanian), switchable in
-  Settings.
-- **Custom About panel + Help window** (Cmd+?).
-- **Automatic updates** (Sparkle): one check a day against a feed on
-  cremenescu.ro, installed only after you accept; switch it off in Settings.
-  It is the only network request the app makes and sends nothing about you
-  or your Mac.
-
-Formats: opens JPEG, PNG, HEIC, TIFF, WebP and AVIF; saves JPEG, PNG, HEIC
-and TIFF (RAW is on the roadmap). Saving writes 8 bits per channel.
-
-## Roadmap (phase 2+)
-
-- Vector annotations (text / arrow / rectangle / blur).
-- Batch processor.
-- Library / organize / browse mode.
-- Screenshot + markup capture.
-- RAW support.
-
-## Build
+Requires macOS 14+ and Command Line Tools (`swiftc`). See [`AGENTS.md`](./AGENTS.md) for the local `swiftc` build and `/Applications/Photo2Mac.app` install commands (no Xcode required).
 
 ```bash
+# Or build via XcodeGen
 xcodegen generate
-xcodebuild -project Photo2Mac.xcodeproj -scheme Photo2Mac \
-    -configuration Debug -derivedDataPath .build-xcode build
-cp -R .build-xcode/Build/Products/Debug/Photo2Mac.app /Applications/
+xcodebuild -project Photo2Mac.xcodeproj -scheme Photo2Mac -configuration Debug build
 ```
 
-Requires macOS 14+, Xcode 16+, and
-[XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install
-xcodegen`).
-
-To produce a self-contained `.dmg`:
-
-```bash
-./build/package.sh v0.3.0-alpha
-```
-
-## Installation (from a release `.dmg`)
-
-The `.dmg` is signed with a Developer ID and notarized by Apple. Open it,
-drag Photo2Mac into `/Applications` and launch it as usual.
+---
 
 ## License
 
-[GPL-2.0-or-later](LICENSE). Source files carry an
-`SPDX-License-Identifier: GPL-2.0-or-later` header.
-
-Copyright (c) 2026 Razvan Cremenescu.
-
-See [NOTICE](NOTICE) for third-party attributions.
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) and
-[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Security issues go to
-[SECURITY.md](SECURITY.md).
+[GPL-2.0-or-later](./LICENSE) — original project by Razvan Cremenescu. See [`NOTICE`](./NOTICE) for third-party attributions.
