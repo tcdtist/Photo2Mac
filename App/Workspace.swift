@@ -340,8 +340,15 @@ final class OpenImage: ObservableObject, Identifiable, Equatable {
             let state = CropEditState.make(stack: stack, original: original, sourceCI: ci)
             DispatchQueue.main.async {
                 guard let self, self.isCropEditing, self.cropEditToken == token else { return }
-                if state.initialCrop == nil, let preferred = preferredAspect, preferred != .original {
-                    state.aspect = preferred
+                if state.initialCrop == nil {
+                    if let preferred = preferredAspect, preferred != .original {
+                        state.aspect = preferred
+                    }
+                } else {
+                    // Restore the aspect matching the existing crop so dragging
+                    // a handle keeps its ratio instead of snapping to .original.
+                    let restored = state.inferredAspect(preferred: preferredAspect)
+                    state.setAspectWithoutResizing(restored)
                 }
                 self.cropEdit = state
             }

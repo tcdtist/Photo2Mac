@@ -173,12 +173,53 @@ enum CropAspect: Hashable, Identifiable {
 /// the user already has instead of silently dropping it.
 final class CropEditState: ObservableObject {
     @Published var rect: CGRect
+    private var suppressApplyAspect = false
     @Published var aspect: CropAspect = .original {
         didSet {
-            if aspect != oldValue {
+            if !suppressApplyAspect && aspect != oldValue {
                 applyAspect()
             }
         }
+    }
+
+    /// Assign `aspect` without modifying `rect` (used when reopening Crop on
+    /// an image that already has a crop).
+    func setAspectWithoutResizing(_ newAspect: CropAspect) {
+        suppressApplyAspect = true
+        aspect = newAspect
+        suppressApplyAspect = false
+    }
+
+    /// Infer the closest matching aspect preset for `rect` so dragging a
+    /// handle preserves the existing crop ratio instead of snapping to `.original`.
+    func inferredAspect(preferred: CropAspect?) -> CropAspect {
+        guard rect.height > 0, rect.width > 0 else { return preferred ?? .original }
+        let currentRatio = rect.width / rect.height
+        let tolerance: CGFloat = 0.02
+
+        func matches(_ candidate: CropAspect) -> Bool {
+            guard let r = candidate.ratio(imageSize: imageSize), r > 0 else { return false }
+            return abs(currentRatio - r) / r <= tolerance
+        }
+
+        if let preferred, preferred != .free, preferred != .original, matches(preferred) {
+            return preferred
+        }
+        let standard: [CropAspect] = [
+            .nineNineteen, .nineSixteen, .twoThree, .threeFour, .square,
+            .fourThree, .threeTwo, .sixteenNine
+        ]
+        if let found = standard.first(where: matches) {
+            return found
+        }
+        for preset in AppSettings.shared.customCropAspects {
+            let custom = CropAspect.custom(width: preset.width, height: preset.height)
+            if matches(custom) { return custom }
+        }
+        if matches(.original) {
+            return .original
+        }
+        return .free
     }
     /// The crop in effect when the tool was opened, as it maps onto the
     /// current rotation; nil when the image was not cropped.
