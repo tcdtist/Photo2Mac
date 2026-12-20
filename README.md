@@ -40,6 +40,7 @@ Personal fork of [cremenescu/Photo2Mac](https://github.com/cremenescu/Photo2Mac)
 | `B` | Batch rename |
 | `←` / `→` | Previous / next image in folder |
 | `⌘S` / `⇧⌘E` | Save · Export |
+| `⌘W` / `⇧⌘T` | Close tab · Reopen closed tab |
 | `⌘Z` / `⇧⌘Z` | Undo / Redo |
 
 ---

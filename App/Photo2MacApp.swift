@@ -293,6 +293,11 @@ struct Photo2MacApp: App {
                 }
                 .keyboardShortcut("w", modifiers: [.command])
 
+                Button(t("Reopen Closed Tab")) {
+                    WorkspaceHolder.shared.workspace.reopenClosedTab()
+                }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+
                 Button(t("Inchide fereastra")) {
                     AppDelegate.closeMainWindow()
                 }

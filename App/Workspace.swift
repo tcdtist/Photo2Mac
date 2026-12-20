@@ -676,8 +676,13 @@ final class Workspace: ObservableObject {
         }
     }
 
+    /// Recently closed tab URLs (most recent last) for Cmd+Shift+T reopen.
+    @Published private(set) var recentlyClosedURLs: [URL] = []
+
     /// Save in place; injectable for tests.
     var save: (OpenImage) -> URL? = { SaveService.saveInPlace(doc: $0) }
+
+    var canReopenClosedTab: Bool { !recentlyClosedURLs.isEmpty }
 
     func closeSelected() {
         guard let doc = selected else { return }
@@ -689,7 +694,13 @@ final class Workspace: ObservableObject {
         guard resolveUnsaved([doc]) else { return }
         let wasSelected = selectedID == doc.id
         if wasSelected { Self.endSession(of: tool, on: doc) }
+        let closedURL = doc.url
         documents.remove(at: idx)
+        recentlyClosedURLs.removeAll { $0.standardizedFileURL == closedURL.standardizedFileURL }
+        recentlyClosedURLs.append(closedURL)
+        if recentlyClosedURLs.count > 20 {
+            recentlyClosedURLs.removeFirst(recentlyClosedURLs.count - 20)
+        }
         if wasSelected {
             if documents.isEmpty {
                 selectedID = nil
@@ -697,6 +708,18 @@ final class Workspace: ObservableObject {
                 selectedID = documents[min(idx, documents.count - 1)].id
             }
         }
+    }
+
+    /// Reopens the most recently closed tab (Cmd+Shift+T). Skips URLs that no longer exist.
+    @discardableResult
+    func reopenClosedTab() -> Bool {
+        while let url = recentlyClosedURLs.popLast() {
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            open(url: url)
+            return true
+        }
+        showToast(icon: "arrow.uturn.backward", message: t("No recently closed tabs"))
+        return false
     }
 
     /// Flush every open document's pending autosave synchronously. Called
