@@ -990,12 +990,25 @@ final class Workspace: ObservableObject {
     }
 
     /// Move `doc` (and any `.p2m` sidecar) to the macOS Trash, clear autosave,
-    /// remove from recents, and close its tab.
+    /// remove from recents, and close its tab. When that was the last open tab,
+    /// advance to the next (or previous) sibling image in the same folder.
     @discardableResult
     func moveToTrash(_ doc: OpenImage) -> Bool {
         guard let idx = documents.firstIndex(where: { $0.id == doc.id }) else { return false }
         let url = doc.url.standardizedFileURL
         let name = doc.displayName
+        let dir = url.deletingLastPathComponent()
+
+        // Capture next (or previous) sibling before trashing the file.
+        let siblings = siblingImages(in: dir, containing: url)
+        let nextSiblingURL: URL? = {
+            guard let pos = siblings.firstIndex(where: { $0.standardizedFileURL == url }) else {
+                return nil
+            }
+            if pos + 1 < siblings.count { return siblings[pos + 1] }
+            if pos > 0 { return siblings[pos - 1] }
+            return nil
+        }()
 
         do {
             try FileManager.default.trashItem(at: url, resultingItemURL: nil)
@@ -1005,6 +1018,11 @@ final class Workspace: ObservableObject {
         } catch {
             fail(t("Could not move %@ to Trash", name), error.localizedDescription)
             return false
+        }
+
+        // Keep cached folder listing in sync so pager counts update immediately.
+        if cachedFolderURL == dir.standardizedFileURL {
+            cachedFolderImages.removeAll { $0.standardizedFileURL == url }
         }
 
         let wasSelected = selectedID == doc.id
@@ -1019,6 +1037,9 @@ final class Workspace: ObservableObject {
         if wasSelected {
             if documents.isEmpty {
                 selectedID = nil
+                if let nextSiblingURL {
+                    open(url: nextSiblingURL)
+                }
             } else {
                 selectedID = documents[min(idx, documents.count - 1)].id
             }
