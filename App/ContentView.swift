@@ -1937,6 +1937,7 @@ struct ResizeInspector: View {
     private var keepsAspect: Bool { doc.stack.resize?.keepsAspect ?? true }
 
     var body: some View {
+        VStack(spacing: 0) {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 12) {
             Picker("", selection: $usePercent) {
@@ -2005,7 +2006,8 @@ struct ResizeInspector: View {
                         (1200, "1200"),
                         (1920, "1920"),
                         (2048, t("Social (2048)")),
-                        (2400, t("Phone (2400)")),
+                        (2280, t("Phone (2280)")),
+                        (2400, "2400"),
                         (2560, "2K (2560)"),
                         (3840, "4K (3840)"),
                     ], id: \.0) { n, label in
@@ -2054,12 +2056,12 @@ struct ResizeInspector: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text(t("Storage & Quality (Android)"))
+                    Text(t("Storage & Quality"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button(t("Phone Preset")) {
-                        settings.applyAndroidPhonePreset()
+                        settings.applyPhonePreset()
                     }
                     .buttonStyle(.borderless)
                     .font(.caption2)
@@ -2157,9 +2159,10 @@ struct ResizeInspector: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-
-            Divider().padding(.vertical, 4)
-
+            }
+        }
+        Divider()
+        VStack(spacing: 6) {
             HStack {
                 Button(t("Anuleaza")) { workspace.cancelTool() }
                 Spacer()
@@ -2168,7 +2171,6 @@ struct ResizeInspector: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(!doc.sessionHasChanges)
             }
-
             Button {
                 doc.stack.resize = nil
             } label: {
@@ -2176,8 +2178,8 @@ struct ResizeInspector: View {
                     .frame(maxWidth: .infinity)
             }
             .disabled(doc.stack.resize == nil)
-            .padding(.top, 4)
-            }
+        }
+        .padding(.top, 8)
         }
     }
 

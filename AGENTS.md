@@ -1,5 +1,10 @@
 # Photo2Mac Project Rules
 
+## Privacy & Public Repo Guardrails
+
+- **No Personal Device or Account Info**: Never include personal device names, model numbers, account identifiers, usernames, emails, or local personal file paths in source code, comments, localization files, README, or commit messages. Describe custom ratios and resolutions strictly by numbers (e.g., `9:19`, `2280 px`, `1080×2280`).
+- **Audit Before Commit**: Always inspect `git diff --cached` to ensure zero personal info or private media files are staged.
+
 ## Local Build & Auto-Install Policy
 
 - **Explicit Force-Quit & Overwrite Authorization**: After every code or resource update in this repository, the agent is explicitly authorized to **force-quit** any running `Photo2Mac` process (`pkill -x Photo2Mac` / `killall -9 Photo2Mac`) and **overwrite** `/Applications/Photo2Mac.app` automatically without asking for confirmation first.
