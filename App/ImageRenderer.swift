@@ -220,10 +220,27 @@ public enum ImageRenderer {
             }
 
             let useAI = UserDefaults.standard.bool(forKey: "usePhotoDetailAI")
-            if useAI, let ai4x = RealPLKSRUpscaler.upscale4x(image, context: sharedContext) {
+            let engineRaw = UserDefaults.standard.string(forKey: "aiUpscaleEngine") ?? AIUpscaleEngine.localRealPLKSR.rawValue
+            let engine = AIUpscaleEngine(rawValue: engineRaw) ?? .localRealPLKSR
+            let ai4x: CIImage? = {
+                guard useAI else { return nil }
+                switch engine {
+                case .localRealPLKSR:
+                    return RealPLKSRUpscaler.upscale4x(image, context: sharedContext)
+                case .colabRealESRGAN:
+                    return ColabRealESRGANUpscaler.cached4x(for: image, context: sharedContext)
+                }
+            }()
+            if let ai4x {
                 let aiTarget = resampleUpscaled(ai4x, to: target)
-                let storedBlend = UserDefaults.standard.object(forKey: "aiUpscaleBlend") as? Double ?? 0.75
-                let blend = Float(min(max(storedBlend, 0.0), 1.0))
+                let blend: Float
+                switch engine {
+                case .localRealPLKSR:
+                    let storedBlend = UserDefaults.standard.object(forKey: "aiUpscaleBlend") as? Double ?? 0.75
+                    blend = Float(min(max(storedBlend, 0.0), 1.0))
+                case .colabRealESRGAN:
+                    blend = 0.50
+                }
                 if blend <= 0.001 {
                     return baseline
                 }

@@ -96,6 +96,20 @@ enum TargetFileSizeLimit: Int, CaseIterable, Identifiable {
     }
 }
 
+enum AIUpscaleEngine: String, CaseIterable, Identifiable {
+    case localRealPLKSR = "localRealPLKSR"
+    case colabRealESRGAN = "colabRealESRGAN"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .localRealPLKSR:  return t("Local (RealPLKSR 4×)")
+        case .colabRealESRGAN: return t("Colab T4 (Real-ESRGAN 4×)")
+        }
+    }
+}
+
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
 
@@ -114,7 +128,8 @@ final class AppSettings: ObservableObject {
     @AppStorage("smartLossyFormat") var smartLossyFormatRaw: String = ImageFormat.webp.rawValue
     @AppStorage("autoSaveAfterCrop") var autoSaveAfterCrop: Bool = true
     @AppStorage("usePhotoDetailAI") var usePhotoDetailAI: Bool = false
-    @AppStorage("aiUpscaleBlend") var aiUpscaleBlend: Double = 0.75
+    @AppStorage("aiUpscaleEngine") var aiUpscaleEngineRaw: String = AIUpscaleEngine.localRealPLKSR.rawValue
+    @AppStorage("aiUpscaleBlend") var aiUpscaleBlend: Double = 0.50
     @AppStorage("customCropAspects") var customCropAspectsJSON: String = "[]"
     @AppStorage("defaultCropAspect") var defaultCropAspectKey: String = CropAspect.nineNineteen.storageKey
     @AppStorage("rememberLastCropAspect") var rememberLastCropAspect: Bool = true
@@ -155,6 +170,11 @@ final class AppSettings: ObservableObject {
     var targetFileSizeLimit: TargetFileSizeLimit {
         get { TargetFileSizeLimit(rawValue: maxOutputFileSizeKB) ?? .off }
         set { maxOutputFileSizeKB = newValue.rawValue }
+    }
+
+    var aiUpscaleEngine: AIUpscaleEngine {
+        get { AIUpscaleEngine(rawValue: aiUpscaleEngineRaw) ?? .localRealPLKSR }
+        set { aiUpscaleEngineRaw = newValue.rawValue }
     }
 
     func applyPhonePreset() {

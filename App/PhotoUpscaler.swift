@@ -36,6 +36,42 @@ enum RealPLKSRUpscaler {
 
     static var isAvailable: Bool { model != nil }
 
+    static func cacheKey(for image: CIImage, context: CIContext) -> NSString? {
+        let src = image.extent
+        let inW = Int(src.width.rounded())
+        let inH = Int(src.height.rounded())
+        guard inW > 0, inH > 0, inW <= 3072, inH <= 3072 else { return nil }
+        let normalized = (src.origin == .zero)
+            ? image
+            : image.transformed(by: CGAffineTransform(translationX: -src.origin.x, y: -src.origin.y))
+        let cs = (normalized.colorSpace?.model == .rgb ? normalized.colorSpace : nil)
+            ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        let opaque = normalized
+            .unpremultiplyingAlpha()
+            .settingAlphaOne(in: CGRect(x: 0, y: 0, width: inW, height: inH))
+        guard let srcCG = context.createCGImage(
+            opaque,
+            from: CGRect(x: 0, y: 0, width: inW, height: inH),
+            format: .RGBA8,
+            colorSpace: cs
+        ) else { return nil }
+        let inBytesPerRow = inW * 4
+        var inRGBA = [UInt8](repeating: 0, count: inH * inBytesPerRow)
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        guard let inCtx = CGContext(
+            data: &inRGBA, width: inW, height: inH,
+            bitsPerComponent: 8, bytesPerRow: inBytesPerRow,
+            space: cs, bitmapInfo: bitmapInfo
+        ) else { return nil }
+        inCtx.draw(srcCG, in: CGRect(x: 0, y: 0, width: inW, height: inH))
+        return "\(inW)x\(inH)-\(sampledHash(inRGBA))" as NSString
+    }
+
+    static func hasCached4x(for image: CIImage, context: CIContext) -> Bool {
+        guard let key = cacheKey(for: image, context: context) else { return false }
+        return rgbCache.object(forKey: key) != nil
+    }
+
     /// Upscales `image` by 4× using overlapping 256×256 -> 1024×1024 tiles while
     /// preserving the original alpha channel. Caches the opaque 4× RGB result so
     /// adjusting the Natural Mix blend slider re-composites without re-running CoreML.

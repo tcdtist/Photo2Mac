@@ -2069,6 +2069,12 @@ struct ResizeInspector: View {
     @ObservedObject var doc: OpenImage
     @ObservedObject private var settings = AppSettings.shared
     @State private var usePercent = false
+    @State private var localAIRunning = false
+    @State private var localAICacheReady = false
+    @State private var colabRunning = false
+    @State private var colabStatus = ""
+    @State private var colabError: String? = nil
+    @State private var colabCacheReady = false
 
     private static let pixelFormatter: NumberFormatter = {
         let f = NumberFormatter()
@@ -2280,28 +2286,116 @@ struct ResizeInspector: View {
                 .toggleStyle(.checkbox)
                 .font(.caption)
 
-            Toggle(t("AI Photo Detail (RealPLKSR)"), isOn: $settings.usePhotoDetailAI)
-                .toggleStyle(.checkbox)
-                .font(.caption)
-                .onChange(of: settings.usePhotoDetailAI) { _, _ in
-                    if doc.stack.resize != nil { doc.rerender() }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Toggle(t("AI Local (RealPLKSR 4×)"), isOn: Binding(
+                        get: { settings.usePhotoDetailAI && settings.aiUpscaleEngine == .localRealPLKSR },
+                        set: { on in
+                            if on {
+                                settings.aiUpscaleEngine = .localRealPLKSR
+                                settings.usePhotoDetailAI = true
+                                refreshLocalAICacheBadge()
+                                if !localAICacheReady && !localAIRunning {
+                                    triggerLocalAIUpscale()
+                                } else if doc.stack.resize != nil {
+                                    doc.rerender()
+                                }
+                            } else if settings.aiUpscaleEngine == .localRealPLKSR {
+                                settings.usePhotoDetailAI = false
+                                if doc.stack.resize != nil { doc.rerender() }
+                            }
+                        }
+                    ))
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+                    .disabled(localAIRunning)
+
+                    if localAIRunning {
+                        ProgressView().controlSize(.mini)
+                    } else if localAICacheReady && settings.usePhotoDetailAI && settings.aiUpscaleEngine == .localRealPLKSR {
+                        Text(t("✓"))
+                            .font(.caption2)
+                            .foregroundStyle(.green)
+                    }
                 }
 
-            if settings.usePhotoDetailAI {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(t("Natural Mix"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text("\(Int((settings.aiUpscaleBlend * 100).rounded()))%")
-                            .font(.caption.monospacedDigit())
-                    }
-                    Slider(value: $settings.aiUpscaleBlend, in: 0.0...1.0, step: 0.05)
-                        .controlSize(.small)
-                        .onChange(of: settings.aiUpscaleBlend) { _, _ in
-                            if doc.stack.resize != nil { doc.rerender() }
+                if localAIRunning {
+                    Text(t("Computing RealPLKSR 4×…"))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+
+                if settings.usePhotoDetailAI && settings.aiUpscaleEngine == .localRealPLKSR {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(t("Natural Mix"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text("\(Int((settings.aiUpscaleBlend * 100).rounded()))%")
+                                .font(.caption.monospacedDigit())
                         }
+                        Slider(value: $settings.aiUpscaleBlend, in: 0.0...1.0, step: 0.05)
+                            .controlSize(.small)
+                            .disabled(localAIRunning)
+                            .onChange(of: settings.aiUpscaleBlend) { _, _ in
+                                if doc.stack.resize != nil && !localAIRunning {
+                                    doc.rerender()
+                                }
+                            }
+                    }
+                }
+
+                if ColabRealESRGANUpscaler.isAvailable {
+                    HStack(spacing: 6) {
+                        Toggle(t("AI Colab T4 (Real-ESRGAN 4×)"), isOn: Binding(
+                            get: { settings.usePhotoDetailAI && settings.aiUpscaleEngine == .colabRealESRGAN },
+                            set: { on in
+                                colabError = nil
+                                if on {
+                                    settings.aiUpscaleEngine = .colabRealESRGAN
+                                    settings.usePhotoDetailAI = true
+                                    refreshColabCacheBadge()
+                                    if !colabCacheReady && !colabRunning {
+                                        triggerColabUpscale()
+                                    }
+                                } else if settings.aiUpscaleEngine == .colabRealESRGAN {
+                                    settings.usePhotoDetailAI = false
+                                }
+                                if doc.stack.resize != nil { doc.rerender() }
+                            }
+                        ))
+                        .toggleStyle(.checkbox)
+                        .font(.caption)
+                        .disabled(colabRunning)
+
+                        if colabRunning {
+                            ProgressView().controlSize(.mini)
+                        } else if colabCacheReady && settings.usePhotoDetailAI && settings.aiUpscaleEngine == .colabRealESRGAN {
+                            Text(t("✓"))
+                                .font(.caption2)
+                                .foregroundStyle(.green)
+                        }
+                    }
+
+                    if colabRunning && !colabStatus.isEmpty {
+                        Text(colabStatus)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    } else if let err = colabError {
+                        Text(err)
+                            .font(.caption2)
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .onAppear {
+                if settings.usePhotoDetailAI && settings.aiUpscaleEngine == .localRealPLKSR {
+                    refreshLocalAICacheBadge()
+                }
+                if settings.usePhotoDetailAI && settings.aiUpscaleEngine == .colabRealESRGAN {
+                    refreshColabCacheBadge()
                 }
             }
 
@@ -2315,8 +2409,10 @@ struct ResizeInspector: View {
                     .monospacedDigit()
                 if output.width > base.width + 0.5 || output.height > base.height + 0.5 {
                     Text(settings.usePhotoDetailAI
-                         ? t("Upscaling blends MetalFX + CAS with RealPLKSR 4× detail (%d%%).",
-                             Int((settings.aiUpscaleBlend * 100).rounded()))
+                         ? (settings.aiUpscaleEngine == .localRealPLKSR
+                            ? t("Upscaling blends MetalFX + CAS with RealPLKSR 4× detail (%d%%).",
+                                Int((settings.aiUpscaleBlend * 100).rounded()))
+                            : t("Upscaling blends MetalFX + CAS with Colab T4 Real-ESRGAN 4× (50%%)."))
                          : t("Upscaling uses MetalFX + Contrast Adaptive Sharpening."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -2413,6 +2509,71 @@ struct ResizeInspector: View {
             store(ResizeSpec(width: w, height: h, keepsAspect: true))
         } else {
             store(ResizeSpec(width: Int(out.width), height: Int(out.height), keepsAspect: false))
+        }
+    }
+
+    private func preResizeCIImage() -> CIImage? {
+        guard let srcCI = ImageRenderer.makeCIImage(from: doc.originalImage) else { return nil }
+        var withoutResize = doc.stack
+        withoutResize.resize = nil
+        return ImageRenderer.pipeline(srcCI, stack: withoutResize)
+    }
+
+    private func refreshLocalAICacheBadge() {
+        guard let pre = preResizeCIImage() else {
+            localAICacheReady = false
+            return
+        }
+        localAICacheReady = RealPLKSRUpscaler.hasCached4x(for: pre, context: ImageRenderer.sharedContext)
+    }
+
+    private func triggerLocalAIUpscale() {
+        guard !localAIRunning, let pre = preResizeCIImage() else { return }
+        localAIRunning = true
+        let ctx = ImageRenderer.sharedContext
+        Task.detached(priority: .userInitiated) {
+            let result = RealPLKSRUpscaler.upscale4x(pre, context: ctx)
+            await MainActor.run {
+                localAIRunning = false
+                localAICacheReady = (result != nil)
+                if doc.stack.resize != nil { doc.rerender() }
+            }
+        }
+    }
+
+    private func refreshColabCacheBadge() {
+        guard let pre = preResizeCIImage() else {
+            colabCacheReady = false
+            return
+        }
+        colabCacheReady = ColabRealESRGANUpscaler.hasCached4x(for: pre, context: ImageRenderer.sharedContext)
+    }
+
+    private func triggerColabUpscale() {
+        guard !colabRunning, let pre = preResizeCIImage() else { return }
+        colabRunning = true
+        colabError = nil
+        colabStatus = t("Starting Colab T4…")
+        let ctx = ImageRenderer.sharedContext
+        Task {
+            let result = await ColabRealESRGANUpscaler.run4x(pre, context: ctx) { msg in
+                Task { @MainActor in
+                    colabStatus = msg
+                }
+            }
+            await MainActor.run {
+                colabRunning = false
+                colabStatus = ""
+                switch result {
+                case .success:
+                    colabCacheReady = true
+                    colabError = nil
+                    if doc.stack.resize != nil { doc.rerender() }
+                case .failure(let err):
+                    colabCacheReady = false
+                    colabError = err.localizedDescription
+                }
+            }
         }
     }
 }
