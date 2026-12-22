@@ -175,95 +175,103 @@ enum RealPLKSRUpscaler {
 
         let planeCount = tileSize * tileSize
         let inFloats = inputArray.dataPointer.assumingMemoryBound(to: Float.self)
-        let inv255: Float = 1.0 / 255.0
+        let u8ToFloatLUT: [Float] = (0..<256).map { Float($0) * (1.0 / 255.0) }
 
         let outTileSize = tileSize * scaleFactor // 1024
         let outPlane = outTileSize * outTileSize
         let outPad = pad * scaleFactor           // 64
 
-        var y0 = 0
-        while y0 < inH {
-            let validH = min(stride, inH - y0)
-            var x0 = 0
-            while x0 < inW {
-                let validW = min(stride, inW - x0)
+        let success: Bool = inRGBA.withUnsafeBufferPointer { inBuf in
+            guard let inBase = inBuf.baseAddress else { return false }
+            return u8ToFloatLUT.withUnsafeBufferPointer { lutBuf in
+                guard let lut = lutBuf.baseAddress else { return false }
+                var y0 = 0
+                while y0 < inH {
+                    let validH = min(stride, inH - y0)
+                    var x0 = 0
+                    while x0 < inW {
+                        let validW = min(stride, inW - x0)
 
-                // Fill 3x256x256 CHW planar Float32 patch with edge-clamped padding.
-                for ty in 0..<tileSize {
-                    let sy = max(0, min(inH - 1, y0 - pad + ty))
-                    let rowBase = sy * inBytesPerRow
-                    let dstRow = ty * tileSize
-                    for tx in 0..<tileSize {
-                        let sx = max(0, min(inW - 1, x0 - pad + tx))
-                        let px = rowBase + sx * 4
-                        let d = dstRow + tx
-                        inFloats[d]                  = Float(inRGBA[px])     * inv255
-                        inFloats[planeCount + d]     = Float(inRGBA[px + 1]) * inv255
-                        inFloats[2 * planeCount + d] = Float(inRGBA[px + 2]) * inv255
+                        // Fill 3x256x256 CHW planar Float32 patch via LUT + raw pointers.
+                        for ty in 0..<tileSize {
+                            let sy = max(0, min(inH - 1, y0 - pad + ty))
+                            let rowBase = sy * inBytesPerRow
+                            let dstRow = ty * tileSize
+                            for tx in 0..<tileSize {
+                                let sx = max(0, min(inW - 1, x0 - pad + tx))
+                                let px = rowBase + sx * 4
+                                let d = dstRow + tx
+                                inFloats[d]                  = lut[Int(inBase[px])]
+                                inFloats[planeCount + d]     = lut[Int(inBase[px + 1])]
+                                inFloats[2 * planeCount + d] = lut[Int(inBase[px + 2])]
+                            }
+                        }
+
+                        guard let provider = try? MLDictionaryFeatureProvider(dictionary: ["input": inputArray]),
+                              let result = try? model.prediction(from: provider),
+                              let outArray = result.featureValue(for: "output")?.multiArrayValue else {
+                            return false
+                        }
+
+                        let copyW = validW * scaleFactor
+                        let copyH = validH * scaleFactor
+                        let dstOriginX = x0 * scaleFactor
+                        let dstOriginY = y0 * scaleFactor
+
+                        if outArray.dataType == .float16 {
+                            #if arch(arm64)
+                            let outPtr = outArray.dataPointer.assumingMemoryBound(to: Float16.self)
+                            copyTile(
+                                outPtr,
+                                to: &outRGBA,
+                                outTileSize: outTileSize,
+                                outPlane: outPlane,
+                                outPad: outPad,
+                                copyW: copyW,
+                                copyH: copyH,
+                                dstOriginX: dstOriginX,
+                                dstOriginY: dstOriginY,
+                                outBytesPerRow: outBytesPerRow
+                            ) { Float($0) }
+                            #else
+                            let outPtr = outArray.dataPointer.assumingMemoryBound(to: UInt16.self)
+                            copyTile(
+                                outPtr,
+                                to: &outRGBA,
+                                outTileSize: outTileSize,
+                                outPlane: outPlane,
+                                outPad: outPad,
+                                copyW: copyW,
+                                copyH: copyH,
+                                dstOriginX: dstOriginX,
+                                dstOriginY: dstOriginY,
+                                outBytesPerRow: outBytesPerRow
+                            ) { float16BitsToFloat($0) }
+                            #endif
+                        } else {
+                            let outPtr = outArray.dataPointer.assumingMemoryBound(to: Float.self)
+                            copyTile(
+                                outPtr,
+                                to: &outRGBA,
+                                outTileSize: outTileSize,
+                                outPlane: outPlane,
+                                outPad: outPad,
+                                copyW: copyW,
+                                copyH: copyH,
+                                dstOriginX: dstOriginX,
+                                dstOriginY: dstOriginY,
+                                outBytesPerRow: outBytesPerRow
+                            ) { $0 }
+                        }
+
+                        x0 += stride
                     }
+                    y0 += stride
                 }
-
-                guard let provider = try? MLDictionaryFeatureProvider(dictionary: ["input": inputArray]),
-                      let result = try? model.prediction(from: provider),
-                      let outArray = result.featureValue(for: "output")?.multiArrayValue else {
-                    return nil
-                }
-
-                let copyW = validW * scaleFactor
-                let copyH = validH * scaleFactor
-                let dstOriginX = x0 * scaleFactor
-                let dstOriginY = y0 * scaleFactor
-
-                if outArray.dataType == .float16 {
-                    #if arch(arm64)
-                    let outPtr = outArray.dataPointer.assumingMemoryBound(to: Float16.self)
-                    copyTile(
-                        outPtr,
-                        to: &outRGBA,
-                        outTileSize: outTileSize,
-                        outPlane: outPlane,
-                        outPad: outPad,
-                        copyW: copyW,
-                        copyH: copyH,
-                        dstOriginX: dstOriginX,
-                        dstOriginY: dstOriginY,
-                        outBytesPerRow: outBytesPerRow
-                    ) { Float($0) }
-                    #else
-                    let outPtr = outArray.dataPointer.assumingMemoryBound(to: UInt16.self)
-                    copyTile(
-                        outPtr,
-                        to: &outRGBA,
-                        outTileSize: outTileSize,
-                        outPlane: outPlane,
-                        outPad: outPad,
-                        copyW: copyW,
-                        copyH: copyH,
-                        dstOriginX: dstOriginX,
-                        dstOriginY: dstOriginY,
-                        outBytesPerRow: outBytesPerRow
-                    ) { float16BitsToFloat($0) }
-                    #endif
-                } else {
-                    let outPtr = outArray.dataPointer.assumingMemoryBound(to: Float.self)
-                    copyTile(
-                        outPtr,
-                        to: &outRGBA,
-                        outTileSize: outTileSize,
-                        outPlane: outPlane,
-                        outPad: outPad,
-                        copyW: copyW,
-                        copyH: copyH,
-                        dstOriginX: dstOriginX,
-                        dstOriginY: dstOriginY,
-                        outBytesPerRow: outBytesPerRow
-                    ) { $0 }
-                }
-
-                x0 += stride
+                return true
             }
-            y0 += stride
         }
+        guard success else { return nil }
 
         guard let outProvider = CGDataProvider(data: Data(outRGBA) as CFData),
               let outCG = CGImage(
@@ -296,17 +304,20 @@ enum RealPLKSRUpscaler {
         outBytesPerRow: Int,
         toFloat: (T) -> Float
     ) {
-        for ty in 0..<copyH {
-            let sy = outPad + ty
-            let srcRow = sy * outTileSize + outPad
-            let dstRow = (dstOriginY + ty) * outBytesPerRow + dstOriginX * 4
-            for tx in 0..<copyW {
-                let s = srcRow + tx
-                let d = dstRow + tx * 4
-                outRGBA[d]     = clampByte(toFloat(outPtr[s]))
-                outRGBA[d + 1] = clampByte(toFloat(outPtr[outPlane + s]))
-                outRGBA[d + 2] = clampByte(toFloat(outPtr[2 * outPlane + s]))
-                outRGBA[d + 3] = 255
+        outRGBA.withUnsafeMutableBufferPointer { outBuf in
+            guard let outBase = outBuf.baseAddress else { return }
+            for ty in 0..<copyH {
+                let sy = outPad + ty
+                let srcRow = sy * outTileSize + outPad
+                let dstRow = (dstOriginY + ty) * outBytesPerRow + dstOriginX * 4
+                for tx in 0..<copyW {
+                    let s = srcRow + tx
+                    let d = dstRow + tx * 4
+                    outBase[d]     = clampByte(toFloat(outPtr[s]))
+                    outBase[d + 1] = clampByte(toFloat(outPtr[outPlane + s]))
+                    outBase[d + 2] = clampByte(toFloat(outPtr[2 * outPlane + s]))
+                    outBase[d + 3] = 255
+                }
             }
         }
     }
