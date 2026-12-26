@@ -431,17 +431,22 @@ final class WorkflowTests: XCTestCase {
 
     // MARK: - Move, Trash & Tool Layout
 
-    func testToolOrderPlacesCropAndResizeAdjacentWithUniqueShortcuts() {
+    func testToolOrderPlacesCropBlurResizeWithUniqueShortcuts() {
         let tools = EditorTool.allCases
         let cropIdx = tools.firstIndex(of: .crop)
+        let blurIdx = tools.firstIndex(of: .blur)
         let resizeIdx = tools.firstIndex(of: .resize)
         XCTAssertNotNil(cropIdx)
+        XCTAssertNotNil(blurIdx)
         XCTAssertNotNil(resizeIdx)
-        XCTAssertEqual(abs(cropIdx! - resizeIdx!), 1, "Crop and Resize should be adjacent in the toolbar")
+        XCTAssertLessThan(cropIdx!, blurIdx!, "Blur sits between Crop and Resize in the toolbar")
+        XCTAssertLessThan(blurIdx!, resizeIdx!, "Crop should precede Resize in the toolbar")
+        XCTAssertEqual(resizeIdx! - cropIdx!, 2, "Expected Crop, Blur, Resize grouping in the toolbar")
 
         let shortcuts = tools.map(\.shortcutKey)
         XCTAssertEqual(Set(shortcuts).count, shortcuts.count, "Every tool must have a unique shortcut key")
         XCTAssertEqual(EditorTool.crop.shortcutKey, "C")
+        XCTAssertEqual(EditorTool.blur.shortcutKey, "X")
         XCTAssertEqual(EditorTool.resize.shortcutKey, "S")
     }
 
