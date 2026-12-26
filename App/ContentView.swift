@@ -2383,10 +2383,17 @@ struct ResizeInspector: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     } else if let err = colabError {
-                        Text(err)
-                            .font(.caption2)
-                            .foregroundStyle(.red)
-                            .fixedSize(horizontal: false, vertical: true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(err)
+                                .font(.caption2)
+                                .foregroundStyle(.red)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button(t("Retry")) {
+                                triggerColabUpscale()
+                            }
+                            .controlSize(.mini)
+                        }
                     }
                 }
             }

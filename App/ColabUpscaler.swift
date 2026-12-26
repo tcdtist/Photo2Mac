@@ -75,6 +75,129 @@ enum ColabRealESRGANUpscaler {
         cached4x(for: image, context: context) != nil
     }
 
+    struct ActiveSession: Equatable {
+        let name: String
+        let endpoint: String
+        let hardware: String
+        let variant: String
+
+        var isGPU: Bool {
+            variant.uppercased() == "GPU"
+        }
+
+        var displayLabel: String {
+            let label = (name.isEmpty || name == "?") ? endpoint : name
+            return hardware.isEmpty ? label : "\(label) (\(hardware))"
+        }
+    }
+
+    /// Parses `colab sessions` stdout lines of the form:
+    /// `[name] endpoint | Hardware: X | Shape: Y | Variant: Z[ | Status: W]`.
+    static func parseActiveSessions(from output: String) -> [ActiveSession] {
+        output
+            .split(whereSeparator: \.isNewline)
+            .compactMap { rawLine -> ActiveSession? in
+                let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard line.hasPrefix("["),
+                      !line.hasPrefix("[colab]"),
+                      let closeBracket = line.firstIndex(of: "]") else {
+                    return nil
+                }
+                let name = String(line[line.index(after: line.startIndex)..<closeBracket])
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let rest = line[line.index(after: closeBracket)...]
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let fields = rest.components(separatedBy: " | ")
+                guard let endpoint = fields.first?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !endpoint.isEmpty else {
+                    return nil
+                }
+                var hardware = ""
+                var variant = ""
+                for field in fields.dropFirst() {
+                    let trimmed = field.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.hasPrefix("Hardware:") {
+                        hardware = trimmed.dropFirst("Hardware:".count)
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                    } else if trimmed.hasPrefix("Variant:") {
+                        variant = trimmed.dropFirst("Variant:".count)
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                }
+                return ActiveSession(name: name, endpoint: endpoint, hardware: hardware, variant: variant)
+            }
+    }
+
+    /// Extracts an HTTP 5xx allocation code from `colab new` output, if present.
+    static func allocationHTTPStatus(in output: String) -> Int? {
+        for code in [503, 502, 504, 412] {
+            if output.contains("HTTP \(code)") {
+                return code
+            }
+        }
+        return nil
+    }
+
+    /// Returns true when `colab new` failed due to backend capacity, transient 5xx,
+    /// or concurrent-assignment limits.
+    static func isAllocationCapacityError(_ output: String) -> Bool {
+        if allocationHTTPStatus(in: output) != nil { return true }
+        let lower = output.lowercased()
+        return lower.contains("too many active sessions")
+            || lower.contains("precondition failed")
+            || lower.contains("capacity for this runtime")
+    }
+
+    /// Formats an actionable error message when allocating a Colab T4 runtime fails,
+    /// distinguishing active session conflicts from transient capacity exhaustion.
+    static func friendlyStartError(
+        from rawOutput: String,
+        activeSessions: [ActiveSession],
+        defaultMessage: String
+    ) -> String {
+        let ownSessions = activeSessions.filter { $0.name == sessionName }
+        let otherSessions = activeSessions.filter { $0.name != sessionName }
+        let status = allocationHTTPStatus(in: rawOutput)
+
+        if isAllocationCapacityError(rawOutput) {
+            if !otherSessions.isEmpty {
+                let prioritized = otherSessions.filter(\.isGPU)
+                let shown = prioritized.isEmpty ? otherSessions : prioritized
+                let labels = shown.map(\.displayLabel).joined(separator: ", ")
+                let statusTag = status.map { "HTTP \($0)" } ?? t("allocation limit")
+                if let firstNamed = shown.first(where: { !$0.name.isEmpty && $0.name != "?" }) {
+                    return t(
+                        "Colab T4 unavailable (%@): active session already running — %@. Wait for it to finish, run `colab stop -s %@`, or use Local AI.",
+                        statusTag, labels, firstNamed.name
+                    )
+                }
+                return t(
+                    "Colab T4 unavailable (%@): active session already running — %@. Wait for it to finish, check `colab sessions`, or use Local AI.",
+                    statusTag, labels
+                )
+            }
+            if !ownSessions.isEmpty {
+                return t(
+                    "Colab T4 session '%@' is already running. Wait for it to finish or run `colab stop -s %@` before retrying.",
+                    sessionName, sessionName
+                )
+            }
+            if let code = status {
+                return t(
+                    "Colab T4 capacity is temporarily unavailable (HTTP %d). Wait a moment and retry, check `colab sessions`, or use Local AI.",
+                    code
+                )
+            }
+            return t(
+                "Colab T4 allocation limit reached. Wait a moment and retry, check `colab sessions`, or use Local AI."
+            )
+        }
+
+        let trimmed = rawOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return defaultMessage }
+        return trimmed.split(separator: "\n").suffix(3).joined(separator: "\n")
+    }
+
     /// Runs `RealESRGAN_x4plus` on a temporary Google Colab T4 session, caches the 4× result,
     /// and always stops the remote VM on exit.
     static func run4x(
@@ -140,10 +263,45 @@ enum ColabRealESRGANUpscaler {
                 }
             }
 
+            onStatus(t("Checking Colab sessions…"))
+            let precheck = runProcess(cliURL, args: ["sessions"], timeoutSeconds: 20)
+            let precheckSessions = precheck.exitCode == 0
+                ? parseActiveSessions(from: precheck.stdout + "\n" + precheck.stderr)
+                : []
+            if precheckSessions.contains(where: { $0.name == sessionName }) {
+                return .failure(.commandFailed(t(
+                    "Colab T4 session '%@' is already running. Wait for it to finish or run `colab stop -s %@` before retrying.",
+                    sessionName, sessionName
+                )))
+            }
+
+            // If another GPU session is already active, let Colab Pro try once while avoiding
+            // a ~70s retry stall when free-tier concurrency limits return HTTP 503.
+            let hasOtherGPU = precheckSessions.contains(where: { $0.isGPU && $0.name != sessionName })
+            let startEnv = hasOtherGPU ? ["COLAB_CLI_ASSIGN_RETRIES": "0"] : nil
+
             onStatus(t("Starting Colab T4…"))
-            let start = runProcess(cliURL, args: ["new", "-s", sessionName, "--gpu", "T4"], timeoutSeconds: 120)
+            let start = runProcess(
+                cliURL,
+                args: ["new", "-s", sessionName, "--gpu", "T4"],
+                timeoutSeconds: 120,
+                environment: startEnv
+            )
             guard start.exitCode == 0 else {
-                return .failure(.commandFailed(start.summary(defaultMessage: t("Failed to start Colab T4 session."))))
+                let raw = start.combinedOutput
+                var sessions = precheckSessions
+                if isAllocationCapacityError(raw), sessions.isEmpty {
+                    let postcheck = runProcess(cliURL, args: ["sessions"], timeoutSeconds: 20)
+                    if postcheck.exitCode == 0 {
+                        sessions = parseActiveSessions(from: postcheck.stdout + "\n" + postcheck.stderr)
+                    }
+                }
+                let message = friendlyStartError(
+                    from: raw,
+                    activeSessions: sessions,
+                    defaultMessage: t("Failed to start Colab T4 session.")
+                )
+                return .failure(.commandFailed(message))
             }
             sessionStarted = true
 
@@ -184,6 +342,13 @@ enum ColabRealESRGANUpscaler {
         let stdout: String
         let stderr: String
 
+        var combinedOutput: String {
+            let err = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            let out = stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !err.isEmpty && !out.isEmpty { return "\(err)\n\(out)" }
+            return err.isEmpty ? out : err
+        }
+
         func summary(defaultMessage: String) -> String {
             let trimmed = (stderr.isEmpty ? stdout : stderr).trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty { return defaultMessage }
@@ -191,10 +356,22 @@ enum ColabRealESRGANUpscaler {
         }
     }
 
-    private static func runProcess(_ executable: URL, args: [String], timeoutSeconds: TimeInterval) -> ProcessResult {
+    private static func runProcess(
+        _ executable: URL,
+        args: [String],
+        timeoutSeconds: TimeInterval,
+        environment: [String: String]? = nil
+    ) -> ProcessResult {
         let proc = Process()
         proc.executableURL = executable
         proc.arguments = args
+        if let environment {
+            var merged = ProcessInfo.processInfo.environment
+            for (k, v) in environment {
+                merged[k] = v
+            }
+            proc.environment = merged
+        }
         let outPipe = Pipe()
         let errPipe = Pipe()
         proc.standardOutput = outPipe
