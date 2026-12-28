@@ -27,6 +27,9 @@ enum ImageFormat: String, CaseIterable, Identifiable {
         }
     }
 
+    /// True when this format can store an alpha transparency channel.
+    var supportsAlpha: Bool { self != .jpeg }
+
     var fileExtension: String {
         switch self {
         case .jpeg: return "jpg"

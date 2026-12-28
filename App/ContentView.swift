@@ -89,7 +89,7 @@ struct WorkspaceView: View {
                 StatusToastView(toast: toast)
                     .padding(.bottom, 18)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .allowsHitTesting(false)
+                    .allowsHitTesting(toast.revealURL != nil)
             }
         }
         .animation(.easeInOut(duration: 0.18), value: workspace.statusToast)
@@ -157,60 +157,142 @@ struct WorkspaceView: View {
                 }
                 .help(t("Batch Rename… (B)"))
             }
-            ToolbarItemGroup(placement: .primaryAction) {
-                if let pos = workspace.currentSiblingPosition(), pos.total > 1 {
-                    FolderPagerControl(workspace: workspace, index: pos.index, total: pos.total)
-                    Rectangle()
-                        .fill(Color.primary.opacity(0.14))
-                        .frame(width: 1, height: 14)
-                        .padding(.horizontal, 4)
-                }
+            ToolbarItem(placement: .primaryAction) {
+                HStack(spacing: 4) {
+                    if let pos = workspace.currentSiblingPosition(), pos.total > 1 {
+                        FolderPagerControl(workspace: workspace, index: pos.index, total: pos.total)
+                        Rectangle()
+                            .fill(Color.primary.opacity(0.14))
+                            .frame(width: 1, height: 14)
+                            .padding(.horizontal, 2)
+                    }
 
-                Button {
-                    zoom = max(0.05, zoom / 1.25)
-                } label: { IconifyImage(name: "zoom-out", size: 16) }
-                .help(t("Micsoreaza"))
-                .disabled(workspace.selected == nil)
+                    Button {
+                        zoom = max(0.05, zoom / 1.25)
+                    } label: {
+                        IconifyImage(name: "zoom-out", size: 15)
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(t("Micsoreaza"))
+                    .disabled(workspace.selected == nil)
 
-                Text(verbatim: String(format: "%d%%", Int((zoom * 100).rounded())))
-                    .frame(minWidth: 56)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .monospacedDigit()
-                    .foregroundStyle(workspace.selected == nil ? Color.secondary : Color.primary)
+                    Text(verbatim: String(format: "%d%%", Int((zoom * 100).rounded())))
+                        .frame(minWidth: 40)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .font(.callout)
+                        .monospacedDigit()
+                        .foregroundStyle(workspace.selected == nil ? Color.secondary : Color.primary)
 
-                Button {
-                    zoom = min(16, zoom * 1.25)
-                } label: { IconifyImage(name: "zoom-in", size: 16) }
-                .help(t("Mareste"))
-                .disabled(workspace.selected == nil)
+                    Button {
+                        zoom = min(16, zoom * 1.25)
+                    } label: {
+                        IconifyImage(name: "zoom-in", size: 15)
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(t("Mareste"))
+                    .disabled(workspace.selected == nil)
 
-                Menu {
-                    ForEach(InitialZoom.allCases) { mode in
-                        Button {
-                            settings.initialZoomMode = mode
-                            forceFitNonce &+= 1
-                        } label: {
-                            if settings.initialZoomMode == mode {
-                                Label(mode.label, systemImage: "checkmark")
-                            } else {
-                                Text(mode.label)
+                    Menu {
+                        ForEach(InitialZoom.allCases) { mode in
+                            Button {
+                                settings.initialZoomMode = mode
+                                forceFitNonce &+= 1
+                            } label: {
+                                if settings.initialZoomMode == mode {
+                                    Label(mode.label, systemImage: "checkmark")
+                                } else {
+                                    Text(mode.label)
+                                }
                             }
                         }
+                    } label: {
+                        Image(systemName: "viewfinder")
+                            .font(.system(size: 14, weight: .regular))
+                            .frame(width: 24, height: 24)
                     }
-                } label: {
-                    Image(systemName: "viewfinder")
-                        .font(.system(size: 15, weight: .regular))
-                }
-                .help(t("Mod vizualizare"))
-                .disabled(workspace.selected == nil)
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help(t("Mod vizualizare"))
+                    .disabled(workspace.selected == nil)
 
-                Toggle(isOn: $showInspector) {
-                    IconifyImage(name: "inspector", size: 16)
+                    Button {
+                        showInspector.toggle()
+                    } label: {
+                        IconifyImage(name: "inspector", size: 15)
+                            .foregroundStyle(showInspector ? Color.accentColor : Color.primary)
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(t("Inspector"))
                 }
-                .help(t("Inspector"))
+                .padding(.horizontal, 4)
+            }
+            ToolbarItem(placement: .primaryAction) {
+                ExportToolbarButton(doc: workspace.selected)
             }
         }
+    }
+}
+
+/// Prominent top-right Export split button. Clicking Export opens the full
+/// export dialog; the chevron menu offers one-click Quick Export beside the
+/// original using the smart suffix (`-nobg` / `-edited` / `-copy`).
+private struct ExportToolbarButton: View {
+    @EnvironmentObject var workspace: Workspace
+    let doc: OpenImage?
+
+    var body: some View {
+        if let doc {
+            ExportToolbarButtonContent(doc: doc)
+        } else {
+            Button {} label: {
+                Label(t("Export"), systemImage: "square.and.arrow.up")
+                    .labelStyle(.titleAndIcon)
+            }
+            .buttonStyle(.borderedProminent)
+            .fixedSize()
+            .disabled(true)
+            .help(t("Export Copy… (⇧⌘E)"))
+        }
+    }
+}
+
+private struct ExportToolbarButtonContent: View {
+    @EnvironmentObject var workspace: Workspace
+    @ObservedObject var doc: OpenImage
+
+    private var suggestedName: String {
+        SaveService.suggestedExportName(for: doc)
+    }
+
+    var body: some View {
+        Menu {
+            Button {
+                NotificationCenter.default.post(name: .photo2MacDismissPopovers, object: nil)
+                _ = SaveService.quickExport(doc: doc, workspace: workspace)
+            } label: {
+                Label(t("Quick Export (%@)", suggestedName), systemImage: "bolt.fill")
+            }
+            Button {
+                NotificationCenter.default.post(name: .photo2MacDismissPopovers, object: nil)
+                _ = SaveService.export(doc: doc, workspace: workspace)
+            } label: {
+                Label(t("Export Copy… (⇧⌘E)"), systemImage: "square.and.arrow.up")
+            }
+        } label: {
+            Label(t("Export"), systemImage: "square.and.arrow.up")
+                .labelStyle(.titleAndIcon)
+        } primaryAction: {
+            NotificationCenter.default.post(name: .photo2MacDismissPopovers, object: nil)
+            _ = SaveService.export(doc: doc, workspace: workspace)
+        }
+        .buttonStyle(.borderedProminent)
+        .fixedSize()
+        .help(t("Export Copy… (⇧⌘E) · Quick Export: %@", suggestedName))
     }
 }
 
@@ -419,6 +501,16 @@ struct StatusToastView: View {
             Text(toast.message)
                 .font(.system(size: 12.5, weight: .medium))
                 .lineLimit(1)
+            if let url = toast.revealURL {
+                Divider()
+                    .frame(height: 14)
+                Button(t("Show in Finder")) {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                }
+                .buttonStyle(.borderless)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)

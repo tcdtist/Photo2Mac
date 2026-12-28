@@ -865,21 +865,49 @@ final class Workspace: ObservableObject {
         let id = UUID()
         let icon: String
         let message: String
+        var revealURL: URL? = nil
     }
 
     @Published var statusToast: StatusToast?
     private var toastDismissWork: DispatchWorkItem?
 
-    func showToast(icon: String, message: String) {
+    func showToast(icon: String,
+                   message: String,
+                   revealURL: URL? = nil,
+                   duration: TimeInterval = 2.4) {
         toastDismissWork?.cancel()
-        let toast = StatusToast(icon: icon, message: message)
+        let toast = StatusToast(icon: icon, message: message, revealURL: revealURL)
         statusToast = toast
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.statusToast?.id == toast.id else { return }
             self.statusToast = nil
         }
         toastDismissWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+    }
+
+    /// Drop the cached folder listing when a file is created beside the open
+    /// image so the toolbar pager and ←/→ stepping see the new export right away.
+    func invalidateFolderCache(for dir: URL) {
+        if cachedFolderURL == dir.standardizedFileURL {
+            cachedFolderURL = nil
+            cachedFolderImages = []
+            objectWillChange.send()
+        }
+    }
+
+    /// Notify the workspace after exporting a copy so the sibling pager refreshes
+    /// and the user gets a toast showing the folder with a Reveal in Finder action.
+    func didExportFile(at url: URL) {
+        let dir = url.deletingLastPathComponent()
+        invalidateFolderCache(for: dir)
+        let folderName = dir.lastPathComponent
+        showToast(
+            icon: "checkmark.circle.fill",
+            message: t("Exported %@ → %@", url.lastPathComponent, folderName),
+            revealURL: url,
+            duration: 5.0
+        )
     }
 
     /// Move the selected image to the remembered destination folder, or prompt

@@ -170,7 +170,7 @@ struct SaveCommands: Commands {
             Button(t("Exporta...")) {
                 NotificationCenter.default.post(name: .photo2MacDismissPopovers, object: nil)
                 if let doc = workspace.selected {
-                    _ = SaveService.export(doc: doc)
+                    _ = SaveService.export(doc: doc, workspace: workspace)
                 }
             }
             .keyboardShortcut("e", modifiers: [.command, .shift])
@@ -258,7 +258,7 @@ struct UndoRedoCommands: Commands {
                 workspace.copySticker()
             }
             .keyboardShortcut("c", modifiers: [.command, .shift])
-            .disabled(workspace.selected == nil)
+            .disabled(workspace.selected?.stack.subjectCutout == nil)
         }
     }
 }
@@ -281,6 +281,7 @@ struct Photo2MacApp: App {
                 .frame(minWidth: 500, minHeight: 380)
                 .id(languageManager.choice)
         }
+        .windowToolbarStyle(.unified(showsTitle: false))
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button(t("Deschide imagine...")) {
