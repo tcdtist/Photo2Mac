@@ -419,6 +419,7 @@ final class Workspace: ObservableObject {
             Self.endSession(of: tool, on: documents.first(where: { $0.id == oldValue }))
             Self.beginSession(of: tool, on: selected)
             comparing = false
+            if tool == .subject { refreshSubjectAnalysis() }
         }
     }
 
@@ -430,6 +431,7 @@ final class Workspace: ObservableObject {
             guard tool != oldValue else { return }
             Self.endSession(of: oldValue, on: selected)
             Self.beginSession(of: tool, on: selected)
+            if tool == .subject { enterSubjectTool() }
         }
     }
 
@@ -445,6 +447,18 @@ final class Workspace: ObservableObject {
 
     @Published var blurShape: BlurShape = .rect
     @Published var blurRadius: Double = 24.0
+
+    // Subject / background removal tool (see SubjectTool.swift).
+    @Published var cutoutMode: CutoutBrushMode = .pick
+    /// Brush diameter in screen points.
+    @Published var cutoutBrushSize: Double = 36
+    @Published var subjectStatus: SubjectStatus = .idle
+    @Published var subjectOverlay: SubjectOverlay?
+    @Published var stickerPreview: NSImage?
+    var stickerFileURL: URL?
+    var stickerToken = 0
+    var lastStickerKey: String?
+    var subjectToken = 0
 
     func addBlurRegion(x: Double, y: Double, width: Double, height: Double) {
         guard let doc = selected, width > 0.005, height > 0.005 else { return }
@@ -493,7 +507,7 @@ final class Workspace: ObservableObject {
         switch tool {
         case .crop: doc.cancelCropEdit()
         case .rotate, .tune, .resize: doc.commitSession()
-        case .hand, .blur, .convert, .info: break
+        case .hand, .blur, .subject, .convert, .info: break
         }
     }
 
@@ -502,7 +516,7 @@ final class Workspace: ObservableObject {
         switch tool {
         case .crop: doc.beginCropEdit()
         case .rotate, .tune, .resize: doc.beginSession()
-        case .hand, .blur, .convert, .info: break
+        case .hand, .blur, .subject, .convert, .info: break
         }
     }
 

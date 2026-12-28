@@ -5,7 +5,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum EditorTool: String, CaseIterable, Identifiable {
-    case hand, crop, blur, resize, rotate, tune, convert, info
+    case hand, crop, blur, resize, subject, rotate, tune, convert, info
     var id: String { rawValue }
     var iconName: String { rawValue }
     var shortcutKey: String {
@@ -14,6 +14,7 @@ enum EditorTool: String, CaseIterable, Identifiable {
         case .crop:    return "C"
         case .blur:    return "X"
         case .resize:  return "S"
+        case .subject: return "E"
         case .rotate:  return "R"
         case .tune:    return "A"
         case .convert: return "F"
@@ -26,6 +27,7 @@ enum EditorTool: String, CaseIterable, Identifiable {
         case .crop: return t("Decupare")
         case .blur: return t("Blur")
         case .resize: return t("Redimensionare")
+        case .subject: return t("Remove Background")
         case .rotate: return t("Rotire")
         case .tune: return t("Ajustari")
         case .convert: return t("Convert")
@@ -514,6 +516,8 @@ private struct WindowShortcutMonitor: NSViewRepresentable {
                 return switchTool(.blur)
             case "s":
                 return switchTool(.resize)
+            case "e":
+                return switchTool(.subject)
             case "r":
                 return switchTool(.rotate)
             case "a":
@@ -710,6 +714,26 @@ struct CanvasContainer: View {
                                 height: Double(norm.size.height)
                             )
                         },
+                        showCheckerboard: !comparing && doc.stack.subjectCutout?.needsAlpha == true,
+                        subjectMode: (tool == .subject && !comparing && doc.stack.subjectCutout != nil)
+                            ? workspace.cutoutMode
+                            : nil,
+                        subjectOverlay: (tool == .subject && !comparing)
+                            ? workspace.currentSubjectOverlay
+                            : nil,
+                        selectedSubjectLabels: (tool == .subject && !comparing)
+                            ? workspace.selectedSubjectLabels(for: doc)
+                            : IndexSet(),
+                        cutoutBrushSize: CGFloat(workspace.cutoutBrushSize),
+                        onClickSubject: { pt, only in
+                            workspace.clickSubject(at: pt, only: only)
+                        },
+                        onAddCutoutStroke: { pts, radius, erase in
+                            workspace.addCutoutStroke(points: pts, radius: radius, erase: erase)
+                        },
+                        onDragSticker: {
+                            workspace.stickerFileURL
+                        },
                         onRotate: { delta in
                             // Trackpad rotate (Rotate tool only): accumulate
                             // into the live angle, clamped, rounded to 0.01°.
@@ -721,7 +745,8 @@ struct CanvasContainer: View {
                             switch key {
                             case .apply:
                                 guard tool == .crop || tool == .rotate
-                                        || tool == .tune || tool == .resize else { return false }
+                                        || tool == .tune || tool == .resize
+                                        || tool == .subject else { return false }
                                 workspace.applyTool()
                             case .cancel:
                                 guard tool != .hand else { return false }
@@ -1075,6 +1100,14 @@ struct InspectorView: View {
                         ResizeInspector(doc: doc)
                     } else {
                         Text(t("Deschide o imagine pentru redimensionare."))
+                            .foregroundStyle(.secondary)
+                            .font(.callout)
+                    }
+                case .subject:
+                    if let doc = workspace.selected {
+                        SubjectInspector(doc: doc)
+                    } else {
+                        Text(t("Open an image to remove the background."))
                             .foregroundStyle(.secondary)
                             .font(.callout)
                     }

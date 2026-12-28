@@ -38,6 +38,8 @@ public struct EditStack: Codable, Equatable {
     public var resize: ResizeSpec? = nil
     /// Non-destructive censor/blur regions (rectangles or ellipses).
     public var blurRegions: [BlurRegion] = []
+    /// Background removal / lift subject. Nil = off.
+    public var subjectCutout: SubjectCutout? = nil
 
     public init() {}
 
@@ -48,11 +50,12 @@ public struct EditStack: Codable, Equatable {
             && adjustments.isNeutral
             && resize == nil
             && blurRegions.isEmpty
+            && subjectCutout == nil
     }
 
     private enum CodingKeys: String, CodingKey {
         case crop, cropBasisDegrees, rotateDegrees, flipHorizontal, flipVertical
-        case adjustments, resize, blurRegions
+        case adjustments, resize, blurRegions, subjectCutout
     }
 
     public init(from decoder: Decoder) throws {
@@ -65,6 +68,7 @@ public struct EditStack: Codable, Equatable {
         adjustments = try c.decodeIfPresent(Adjustments.self, forKey: .adjustments) ?? Adjustments()
         resize = try c.decodeIfPresent(ResizeSpec.self, forKey: .resize)
         blurRegions = try c.decodeIfPresent([BlurRegion].self, forKey: .blurRegions) ?? []
+        subjectCutout = try? c.decodeIfPresent(SubjectCutout.self, forKey: .subjectCutout)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -77,6 +81,7 @@ public struct EditStack: Codable, Equatable {
         try c.encode(adjustments, forKey: .adjustments)
         try c.encodeIfPresent(resize, forKey: .resize)
         if !blurRegions.isEmpty { try c.encode(blurRegions, forKey: .blurRegions) }
+        try c.encodeIfPresent(subjectCutout, forKey: .subjectCutout)
     }
 
     // MARK: - Geometry operations as the user sees them
