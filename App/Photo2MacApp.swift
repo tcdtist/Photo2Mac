@@ -239,16 +239,26 @@ struct NavigationCommands: Commands {
 }
 
 struct UndoRedoCommands: Commands {
+    @ObservedObject private var workspace = WorkspaceHolder.shared.workspace
+
     var body: some Commands {
         CommandGroup(replacing: .undoRedo) {
             Button(t("Anuleaza")) {
-                WorkspaceHolder.shared.workspace.selected?.performUndo()
+                workspace.selected?.performUndo()
             }
             .keyboardShortcut("z", modifiers: [.command])
             Button(t("Refa")) {
-                WorkspaceHolder.shared.workspace.selected?.performRedo()
+                workspace.selected?.performRedo()
             }
             .keyboardShortcut("z", modifiers: [.command, .shift])
+        }
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            Button(t("Copy Sticker")) {
+                workspace.copySticker()
+            }
+            .keyboardShortcut("c", modifiers: [.command, .shift])
+            .disabled(workspace.selected == nil)
         }
     }
 }

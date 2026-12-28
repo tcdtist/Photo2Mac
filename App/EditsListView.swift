@@ -159,6 +159,23 @@ struct EditsListView: View {
                 revert: { doc.commitChange { doc.stack.adjustments.exposure = 0 } }
             ))
         }
+        if let cutout = s.subjectCutout {
+            var parts: [String] = []
+            switch cutout.background {
+            case .transparent: parts.append(t("Transparent"))
+            case .color: parts.append(t("Color"))
+            case .blur: parts.append(t("Blur"))
+            }
+            if cutout.outline > 0.0005 { parts.append(t("Outline")) }
+            if cutout.shadow { parts.append(t("Shadow")) }
+            if !cutout.strokes.isEmpty { parts.append(t("%d strokes", cutout.strokes.count)) }
+            out.append(EditEntry(
+                id: "subjectCutout",
+                label: t("Remove Background"),
+                detail: parts.joined(separator: " · "),
+                revert: { doc.commitChange { doc.stack.subjectCutout = nil } }
+            ))
+        }
         if let r = s.resize {
             let out2 = EditGeometry.outputSize(for: s, sourceSize: doc.originalImage.size)
             out.append(EditEntry(

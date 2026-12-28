@@ -24,7 +24,7 @@ enum CanvasKey {
     case compare(Bool)
 }
 
-final class CanvasNSView: NSView {
+final class CanvasNSView: NSView, NSDraggingSource {
     var image: NSImage? { didSet { needsDisplay = true } }
     var panEnabled: Bool = true {
         didSet { window?.invalidateCursorRects(for: self) }
@@ -43,6 +43,85 @@ final class CanvasNSView: NSView {
     var onAddBlurRegion: ((CGRect) -> Void)?
     private var blurDragStart: CGPoint?
     private var blurDragCurrent: CGPoint?
+
+    // MARK: Subject cutout / sticker interaction
+    var showCheckerboard: Bool = false {
+        didSet { if oldValue != showCheckerboard { needsDisplay = true } }
+    }
+    var subjectMode: CutoutBrushMode? = nil {
+        didSet {
+            if oldValue != subjectMode {
+                hoveredSubjectLabel = 0
+                subjectPickDownPoint = nil
+                subjectPickDownLabel = 0
+                subjectDragStarted = false
+                activeStrokePoints = []
+                if subjectMode == nil { brushCursorPoint = nil }
+                window?.invalidateCursorRects(for: self)
+                needsDisplay = true
+            }
+        }
+    }
+    var subjectOverlay: SubjectOverlay? = nil {
+        didSet {
+            if oldValue !== subjectOverlay {
+                hoveredSubjectLabel = 0
+                subjectPulseTimer?.invalidate()
+                subjectPulseTimer = nil
+                if let o = subjectOverlay, Date().timeIntervalSince(o.createdAt) < 0.9 {
+                    startSubjectPulse()
+                }
+                needsDisplay = true
+            }
+        }
+    }
+    var selectedSubjectLabels: IndexSet = IndexSet() {
+        didSet { if oldValue != selectedSubjectLabels { needsDisplay = true } }
+    }
+    /// Brush diameter in screen points.
+    var cutoutBrushSize: CGFloat = 36 {
+        didSet { if abs(oldValue - cutoutBrushSize) > 0.1 { needsDisplay = true } }
+    }
+    var onClickSubject: ((NormPoint, Bool) -> Void)?
+    var onAddCutoutStroke: (([NormPoint], Double, Bool) -> Void)?
+    var onDragSticker: (() -> URL?)?
+
+    private var hoveredSubjectLabel: Int = 0
+    private var optionHeld: Bool = false
+    private var subjectPickDownPoint: CGPoint?
+    private var subjectPickDownWindowPoint: CGPoint?
+    private var subjectPickDownLabel: Int = 0
+    private var subjectDragStarted: Bool = false
+    private var brushCursorPoint: CGPoint?
+    private var activeStrokePoints: [NormPoint] = []
+    private var activeStrokeRadiusNorm: Double = 0.02
+    private var subjectPulseTimer: Timer?
+
+    private func startSubjectPulse() {
+        let timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] t in
+            guard let self, let o = self.subjectOverlay else {
+                t.invalidate()
+                return
+            }
+            let elapsed = Date().timeIntervalSince(o.createdAt)
+            self.needsDisplay = true
+            if elapsed >= 0.85 {
+                t.invalidate()
+                self.subjectPulseTimer = nil
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        subjectPulseTimer = timer
+    }
+
+    func draggingSession(_ session: NSDraggingSession,
+                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        return .copy
+    }
+
+    deinit {
+        subjectPulseTimer?.invalidate()
+    }
     /// When non-nil, draw a crop overlay and forward drags to the crop edit state.
     var cropEditState: CropEditState? {
         didSet {
@@ -183,17 +262,31 @@ final class CanvasNSView: NSView {
         trackingArea = ta
     }
 
+    override func flagsChanged(with event: NSEvent) {
+        let opt = event.modifierFlags.contains(.option)
+        if opt != optionHeld {
+            optionHeld = opt
+            if subjectMode == .pick { needsDisplay = true }
+        }
+        super.flagsChanged(with: event)
+    }
+
     /// Movement within the tracking area: re-evaluate cursor so the user sees
     /// the right shape (resize arrows, openHand, crosshair) as they hover
     /// across handles, edges, and the interior of the crop rect.
     override func mouseMoved(with event: NSEvent) {
         if isDragging { return }
+        let p = convert(event.locationInWindow, from: nil)
+        optionHeld = event.modifierFlags.contains(.option)
         if let crop = cropEditState {
-            let p = convert(event.locationInWindow, from: nil)
             if let handle = cropHandleHitTest(at: p, crop: crop) {
                 cursorForCropHandle(handle).set()
                 return
             }
+        }
+        if let mode = subjectMode {
+            updateSubjectHover(at: p, mode: mode)
+            return
         }
         if panEnabled {
             NSCursor.openHand.set()
@@ -207,15 +300,19 @@ final class CanvasNSView: NSView {
     override func cursorUpdate(with event: NSEvent) {
         // Mid-drag: the cursor was selected at mouseDown and should stay.
         if isDragging { return }
+        let p = convert(event.locationInWindow, from: nil)
 
         // In crop mode, show the handle-appropriate resize cursor when
         // hovering over a handle or the interior. This wins over pan cursor.
         if let crop = cropEditState {
-            let p = convert(event.locationInWindow, from: nil)
             if let handle = cropHandleHitTest(at: p, crop: crop) {
                 cursorForCropHandle(handle).set()
                 return
             }
+        }
+        if let mode = subjectMode {
+            updateSubjectHover(at: p, mode: mode)
+            return
         }
 
         if panEnabled {
@@ -232,7 +329,55 @@ final class CanvasNSView: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
+        if hoveredSubjectLabel != 0 {
+            hoveredSubjectLabel = 0
+            needsDisplay = true
+        }
+        if brushCursorPoint != nil {
+            brushCursorPoint = nil
+            needsDisplay = true
+        }
         if !isDragging { NSCursor.arrow.set() }
+    }
+
+    private func normalizedPoint(for canvasPoint: CGPoint, clamp: Bool = false) -> NormPoint? {
+        guard imageDrawRect.width > 0, imageDrawRect.height > 0 else { return nil }
+        var nx = (canvasPoint.x - imageDrawRect.minX) / imageDrawRect.width
+        var ny = (canvasPoint.y - imageDrawRect.minY) / imageDrawRect.height
+        if clamp {
+            nx = max(0, min(1, nx))
+            ny = max(0, min(1, ny))
+        } else if nx < 0 || nx > 1 || ny < 0 || ny > 1 {
+            return nil
+        }
+        return NormPoint(x: Double(nx), y: Double(ny))
+    }
+
+    private func updateSubjectHover(at p: CGPoint, mode: CutoutBrushMode) {
+        switch mode {
+        case .pick:
+            brushCursorPoint = nil
+            let nextLabel: Int
+            if let np = normalizedPoint(for: p), let o = subjectOverlay {
+                nextLabel = o.analysis.label(at: np)
+            } else {
+                nextLabel = 0
+            }
+            if nextLabel != hoveredSubjectLabel {
+                hoveredSubjectLabel = nextLabel
+                needsDisplay = true
+            }
+            if nextLabel != 0 {
+                NSCursor.pointingHand.set()
+            } else {
+                NSCursor.arrow.set()
+            }
+        case .add, .erase:
+            if hoveredSubjectLabel != 0 { hoveredSubjectLabel = 0 }
+            brushCursorPoint = p
+            needsDisplay = true
+            NSCursor.crosshair.set()
+        }
     }
 
     /// Cursor for a crop handle. macOS 14 exposes resizeUpDown / resizeLeftRight
@@ -287,6 +432,33 @@ final class CanvasNSView: NSView {
                 return
             }
         }
+        // Subject cutout tool: pick/drag sticker or brush add/erase.
+        if let mode = subjectMode, imageDrawRect.width > 0, imageDrawRect.height > 0 {
+            let p = convert(event.locationInWindow, from: nil)
+            optionHeld = event.modifierFlags.contains(.option)
+            switch mode {
+            case .pick:
+                if let np = normalizedPoint(for: p) {
+                    subjectPickDownPoint = p
+                    subjectPickDownWindowPoint = event.locationInWindow
+                    subjectPickDownLabel = subjectOverlay?.analysis.label(at: np) ?? 0
+                    subjectDragStarted = false
+                    isDragging = true
+                }
+                return
+            case .add, .erase:
+                guard let np = normalizedPoint(for: p, clamp: true) else { return }
+                let long = max(imageDrawRect.width, imageDrawRect.height)
+                let radiusCanvas = (cutoutBrushSize / screenScale) * 0.5
+                activeStrokeRadiusNorm = Double(max(0.001, radiusCanvas / long))
+                activeStrokePoints = [np]
+                brushCursorPoint = p
+                isDragging = true
+                NSCursor.crosshair.set()
+                needsDisplay = true
+                return
+            }
+        }
         // Blur draw mode: start a normalized selection rect inside the image.
         if blurDrawEnabled, imageDrawRect.width > 0, imageDrawRect.height > 0 {
             let p = convert(event.locationInWindow, from: nil)
@@ -313,6 +485,53 @@ final class CanvasNSView: NSView {
             let p = convert(event.locationInWindow, from: nil)
             applyCropDrag(handle: handle, currentCanvasPoint: p, crop: crop)
             return
+        }
+        // Subject cutout tool drag: start sticker drag or continue brush stroke.
+        if let mode = subjectMode {
+            let p = convert(event.locationInWindow, from: nil)
+            switch mode {
+            case .pick:
+                if !subjectDragStarted,
+                   let downWin = subjectPickDownWindowPoint,
+                   subjectPickDownLabel != 0,
+                   selectedSubjectLabels.contains(subjectPickDownLabel) {
+                    let dist = hypot(event.locationInWindow.x - downWin.x,
+                                     event.locationInWindow.y - downWin.y)
+                    if dist >= 6, let url = onDragSticker?() {
+                        subjectDragStarted = true
+                        subjectPickDownPoint = nil
+                        subjectPickDownWindowPoint = nil
+                        isDragging = false
+                        let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+                        if let img = image {
+                            let sz = min(120, max(48, img.size.width * screenScale * 0.25))
+                            let aspect = img.size.height > 0 ? img.size.width / img.size.height : 1
+                            let previewSize = aspect >= 1
+                                ? NSSize(width: sz, height: sz / aspect)
+                                : NSSize(width: sz * aspect, height: sz)
+                            let previewOrigin = NSPoint(x: p.x - previewSize.width / 2,
+                                                        y: p.y - previewSize.height / 2)
+                            item.setDraggingFrame(NSRect(origin: previewOrigin, size: previewSize),
+                                                  contents: img)
+                        }
+                        beginDraggingSession(with: [item], event: event, source: self)
+                    }
+                }
+                return
+            case .add, .erase:
+                guard !activeStrokePoints.isEmpty,
+                      let np = normalizedPoint(for: p, clamp: true) else { return }
+                if let last = activeStrokePoints.last {
+                    let dx = np.x - last.x
+                    let dy = np.y - last.y
+                    if hypot(dx, dy) >= 0.0025 {
+                        activeStrokePoints.append(np)
+                    }
+                }
+                brushCursorPoint = p
+                needsDisplay = true
+                return
+            }
         }
         if blurDrawEnabled, blurDragStart != nil {
             let p = convert(event.locationInWindow, from: nil)
@@ -350,6 +569,37 @@ final class CanvasNSView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if let mode = subjectMode {
+            switch mode {
+            case .pick:
+                let down = subjectPickDownPoint
+                let didDrag = subjectDragStarted
+                subjectPickDownPoint = nil
+                subjectPickDownWindowPoint = nil
+                subjectPickDownLabel = 0
+                subjectDragStarted = false
+                isDragging = false
+                if !didDrag, down != nil {
+                    let p = convert(event.locationInWindow, from: nil)
+                    if let np = normalizedPoint(for: p) {
+                        let only = event.modifierFlags.contains(.option)
+                        onClickSubject?(np, only)
+                    }
+                }
+                return
+            case .add, .erase:
+                let pts = activeStrokePoints
+                let radius = activeStrokeRadiusNorm
+                activeStrokePoints = []
+                isDragging = false
+                needsDisplay = true
+                if !pts.isEmpty {
+                    onAddCutoutStroke?(pts, radius, mode == .erase)
+                }
+                NSCursor.crosshair.set()
+                return
+            }
+        }
         if blurDrawEnabled, let start = blurDragStart, let end = blurDragCurrent {
             blurDragStart = nil
             blurDragCurrent = nil
@@ -400,6 +650,11 @@ final class CanvasNSView: NSView {
         )
         imageDrawRect = rect
 
+        // Transparent cutout backing: subtle light checkerboard clipped to the image rect.
+        if showCheckerboard {
+            drawCheckerboard(in: rect)
+        }
+
         // Draw the image with a drop shadow cast by its own (possibly rotated)
         // silhouette. We must NOT fill a white rectangle behind it: when the
         // image is rotated by a free angle its bounding box has transparent
@@ -446,6 +701,9 @@ final class CanvasNSView: NSView {
         if let crop = cropEditState {
             drawCropOverlay(crop: crop, in: rect)
         }
+        if let mode = subjectMode {
+            drawSubjectOverlay(mode: mode, in: rect)
+        }
         if blurDrawEnabled, let start = blurDragStart, let end = blurDragCurrent {
             let dragRect = CGRect(
                 x: min(start.x, end.x),
@@ -463,6 +721,107 @@ final class CanvasNSView: NSView {
                 path.setLineDash([5, 4], count: 2, phase: 0)
                 NSColor.white.withAlphaComponent(0.95).setStroke()
                 path.stroke()
+            }
+        }
+    }
+
+    private static let checkerboardPatternColor: NSColor = {
+        let cell: CGFloat = 12
+        let size = NSSize(width: cell * 2, height: cell * 2)
+        let img = NSImage(size: size)
+        img.lockFocus()
+        NSColor(white: 0.90, alpha: 1).setFill()
+        NSRect(origin: .zero, size: size).fill()
+        NSColor(white: 0.78, alpha: 1).setFill()
+        NSRect(x: 0, y: 0, width: cell, height: cell).fill()
+        NSRect(x: cell, y: cell, width: cell, height: cell).fill()
+        img.unlockFocus()
+        return NSColor(patternImage: img)
+    }()
+
+    private func drawCheckerboard(in rect: CGRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.saveGState()
+        // Keep checkerboard cells readable on screen regardless of image magnification.
+        let scale = max(0.05, screenScale)
+        ctx.clip(to: rect)
+        ctx.translateBy(x: rect.minX, y: rect.minY)
+        ctx.scaleBy(x: 1.0 / scale, y: 1.0 / scale)
+        Self.checkerboardPatternColor.setFill()
+        let scaledRect = CGRect(x: 0, y: 0, width: rect.width * scale, height: rect.height * scale)
+        scaledRect.fill()
+        ctx.restoreGState()
+    }
+
+    private func drawSubjectOverlay(mode: CutoutBrushMode, in imgRect: CGRect) {
+        switch mode {
+        case .pick:
+            guard let overlay = subjectOverlay else { return }
+            // Brief lift pulse when subjects are first detected.
+            let elapsed = Date().timeIntervalSince(overlay.createdAt)
+            if elapsed < 0.85 {
+                let t = elapsed / 0.85
+                let alpha = CGFloat(sin(t * .pi)) * 0.34
+                if alpha > 0.01 {
+                    let labels = selectedSubjectLabels.isEmpty ? overlay.analysis.allInstances : selectedSubjectLabels
+                    for label in labels {
+                        if let tint = overlay.addTints[label] {
+                            tint.draw(in: imgRect, from: .zero, operation: .sourceOver,
+                                      fraction: alpha, respectFlipped: true,
+                                      hints: [.interpolation: NSImageInterpolation.high.rawValue])
+                        }
+                    }
+                }
+            }
+            // Hover highlight.
+            if hoveredSubjectLabel != 0 {
+                let isSelected = selectedSubjectLabels.contains(hoveredSubjectLabel)
+                let showRemove = isSelected && !optionHeld
+                let tint = showRemove ? overlay.removeTints[hoveredSubjectLabel]
+                                      : overlay.addTints[hoveredSubjectLabel]
+                tint?.draw(in: imgRect, from: .zero, operation: .sourceOver,
+                           fraction: 0.28, respectFlipped: true,
+                           hints: [.interpolation: NSImageInterpolation.high.rawValue])
+            }
+        case .add, .erase:
+            // Live stroke preview.
+            if !activeStrokePoints.isEmpty {
+                let long = max(imgRect.width, imgRect.height)
+                let radius = max(1, CGFloat(activeStrokeRadiusNorm) * long)
+                let strokeColor = (mode == .erase)
+                    ? NSColor.systemRed.withAlphaComponent(0.45)
+                    : NSColor.controlAccentColor.withAlphaComponent(0.45)
+                let pts = activeStrokePoints.map {
+                    CGPoint(x: imgRect.minX + CGFloat($0.x) * imgRect.width,
+                            y: imgRect.minY + CGFloat($0.y) * imgRect.height)
+                }
+                if pts.count == 1 {
+                    let dot = NSBezierPath(ovalIn: CGRect(x: pts[0].x - radius, y: pts[0].y - radius,
+                                                          width: radius * 2, height: radius * 2))
+                    strokeColor.setFill()
+                    dot.fill()
+                } else {
+                    let path = NSBezierPath()
+                    path.move(to: pts[0])
+                    for pt in pts.dropFirst() { path.line(to: pt) }
+                    path.lineWidth = radius * 2
+                    path.lineCapStyle = .round
+                    path.lineJoinStyle = .round
+                    strokeColor.setStroke()
+                    path.stroke()
+                }
+            }
+            // Circular brush ring at the pointer position (constant size in screen points).
+            if let cursor = brushCursorPoint {
+                let d = cutoutBrushSize / screenScale
+                let ringRect = CGRect(x: cursor.x - d / 2, y: cursor.y - d / 2, width: d, height: d)
+                let ring = NSBezierPath(ovalIn: ringRect)
+                ring.lineWidth = 2.0 / screenScale
+                NSColor.black.withAlphaComponent(0.55).setStroke()
+                ring.stroke()
+                ring.lineWidth = 1.0 / screenScale
+                (mode == .erase ? NSColor.systemRed : NSColor.white).setStroke()
+                ring.stroke()
             }
         }
     }
@@ -756,6 +1115,14 @@ struct ImageCanvasView: NSViewRepresentable {
     let cropEditState: CropEditState?
     var blurShape: BlurShape = .rect
     var onAddBlurRegion: ((CGRect) -> Void)? = nil
+    var showCheckerboard: Bool = false
+    var subjectMode: CutoutBrushMode? = nil
+    var subjectOverlay: SubjectOverlay? = nil
+    var selectedSubjectLabels: IndexSet = IndexSet()
+    var cutoutBrushSize: CGFloat = 36
+    var onClickSubject: ((NormPoint, Bool) -> Void)? = nil
+    var onAddCutoutStroke: (([NormPoint], Double, Bool) -> Void)? = nil
+    var onDragSticker: (() -> URL?)? = nil
     /// Called with an incremental clockwise-positive degree delta from the
     /// trackpad two-finger rotate gesture (only while the Rotate tool is on).
     var onRotate: ((CGFloat) -> Void)? = nil
@@ -807,6 +1174,14 @@ struct ImageCanvasView: NSViewRepresentable {
         canvas.blurDrawEnabled = (tool == .blur)
         canvas.blurShape = blurShape
         canvas.onAddBlurRegion = onAddBlurRegion
+        canvas.showCheckerboard = showCheckerboard
+        canvas.subjectMode = subjectMode
+        canvas.subjectOverlay = subjectOverlay
+        canvas.selectedSubjectLabels = selectedSubjectLabels
+        canvas.cutoutBrushSize = cutoutBrushSize
+        canvas.onClickSubject = onClickSubject
+        canvas.onAddCutoutStroke = onAddCutoutStroke
+        canvas.onDragSticker = onDragSticker
         canvas.rotationEnabled = (tool == .rotate)
         canvas.onRotateCommit = onRotate
         canvas.onKey = onKey
@@ -865,6 +1240,14 @@ struct ImageCanvasView: NSViewRepresentable {
         canvas.blurDrawEnabled = (tool == .blur)
         canvas.blurShape = blurShape
         canvas.onAddBlurRegion = onAddBlurRegion
+        canvas.showCheckerboard = showCheckerboard
+        canvas.subjectMode = subjectMode
+        canvas.subjectOverlay = subjectOverlay
+        canvas.selectedSubjectLabels = selectedSubjectLabels
+        canvas.cutoutBrushSize = cutoutBrushSize
+        canvas.onClickSubject = onClickSubject
+        canvas.onAddCutoutStroke = onAddCutoutStroke
+        canvas.onDragSticker = onDragSticker
         canvas.rotationEnabled = (tool == .rotate)
         canvas.onRotateCommit = onRotate
         canvas.onKey = onKey
