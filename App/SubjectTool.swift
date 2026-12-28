@@ -41,13 +41,11 @@ final class SubjectOverlay {
 
 extension Workspace {
 
-    /// Opening the tool on an image without a cutout removes the background
-    /// right away (all subjects): one key press, done. Esc/Undo reverts.
+    /// Entering the tool detects subjects for preview without mutating the
+    /// edit stack. The cutout only activates when the user explicitly clicks
+    /// Remove Background or selects/paints a subject.
     func enterSubjectTool() {
         cutoutMode = .pick
-        if let doc = selected, doc.stack.subjectCutout == nil {
-            doc.commitChange { doc.stack.subjectCutout = SubjectCutout() }
-        }
         refreshSubjectAnalysis()
     }
 
@@ -225,9 +223,13 @@ extension Workspace {
     /// Save the cutout (with the chosen background) as PNG / WebP / HEIC.
     func saveCutoutAs() {
         guard let doc = selected else { return }
+        var stack = doc.stack
+        if stack.subjectCutout == nil { stack.subjectCutout = SubjectCutout() }
         let panel = NSSavePanel()
         panel.title = t("Save Cutout")
-        panel.nameFieldStringValue = doc.url.deletingPathExtension().lastPathComponent + "-cutout.png"
+        panel.nameFieldStringValue = SaveService.suggestedExportURL(
+            for: doc.url, stack: stack, extension: "png"
+        ).lastPathComponent
         panel.allowedContentTypes = [.png, .webP, .heic]
         panel.directoryURL = doc.url.deletingLastPathComponent()
         panel.isExtensionHidden = false
@@ -236,11 +238,9 @@ extension Workspace {
             NSAlert.fail(t("Exportul nu poate inlocui fisierul deschis. Foloseste Salveaza (Cmd+S).")).runModal()
             return
         }
-        var stack = doc.stack
-        if stack.subjectCutout == nil { stack.subjectCutout = SubjectCutout() }
         if let written = SaveService.write(doc: doc, to: url, mode: .flattened, stack: stack,
                                            quality: 1.0, isExport: true) {
-            showToast(icon: "checkmark.circle.fill", message: t("Saved %@", written.url.lastPathComponent))
+            didExportFile(at: written.url)
         }
     }
 }
@@ -263,33 +263,39 @@ struct SubjectInspector: View {
     ]
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                statusRow
-                if let cutout = doc.stack.subjectCutout {
-                    modeSection
-                    Divider()
-                    backgroundSection(cutout)
-                    Divider()
-                    edgeSection(cutout)
-                    Divider()
-                    stickerSection
-                    footer
-                } else {
-                    Text(t("Lift the subject from the background, like a sticker. Runs on-device."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Button {
-                        workspace.enableCutout()
-                    } label: {
-                        Label(t("Remove Background"), systemImage: "person.crop.rectangle")
-                            .frame(maxWidth: .infinity)
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    statusRow
+                    if let cutout = doc.stack.subjectCutout {
+                        modeSection
+                        Divider()
+                        backgroundSection(cutout)
+                        Divider()
+                        edgeSection(cutout)
+                        Divider()
+                        stickerSection
+                    } else {
+                        Text(t("Lift the subject from the background, like a sticker. Runs on-device."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Button {
+                            workspace.enableCutout()
+                        } label: {
+                            Label(t("Remove Background"), systemImage: "person.crop.rectangle")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
                 }
+                .padding(.trailing, 4)
+                .padding(.bottom, 8)
             }
-            .padding(.trailing, 4)
+            if doc.stack.subjectCutout != nil {
+                Divider()
+                footer
+            }
         }
         .onAppear { workspace.refreshSubjectAnalysis() }
         .onChange(of: doc.id) { workspace.refreshSubjectAnalysis() }
@@ -454,7 +460,7 @@ struct SubjectInspector: View {
                     ProgressView().controlSize(.small)
                 }
             }
-            .frame(height: 140)
+            .frame(height: 112)
             .frame(maxWidth: .infinity)
 
             Text(t("Drag the sticker out, or copy it."))
@@ -493,7 +499,8 @@ struct SubjectInspector: View {
             }
             .buttonStyle(.borderedProminent)
         }
-        .padding(.top, 4)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
     }
 
     // MARK: Helpers

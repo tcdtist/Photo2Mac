@@ -27,7 +27,8 @@ enum SaveService {
         }
         if settings.autoConvertLargeLossless,
            settings.saveMode != .sidecar,
-           ["png", "tif", "tiff", "bmp"].contains(doc.url.pathExtension.lowercased()) {
+           ["png", "tif", "tiff", "bmp"].contains(doc.url.pathExtension.lowercased()),
+           !(doc.stack.subjectCutout?.needsAlpha == true && !settings.smartLossyFormat.supportsAlpha) {
             let outSize = EditGeometry.outputSize(for: doc.stack, sourceSize: doc.originalImage.size)
             if Int(outSize.width) * Int(outSize.height) >= 900_000 {
                 return convertAndReplace(
@@ -343,16 +344,88 @@ enum SaveService {
 
     // MARK: - Export
 
+    /// Human-readable filename suffix chosen from the edit stack so exported
+    /// copies sit cleanly beside the original without overwriting it.
+    static func exportSuffix(for stack: EditStack) -> String {
+        if stack.subjectCutout != nil { return "-nobg" }
+        if !stack.isNeutral { return "-edited" }
+        return "-copy"
+    }
+
+    /// Collision-free URL beside `sourceURL` using `exportSuffix(for: stack)`
+    /// (`photo-nobg.png`, `photo-nobg-2.png`, ...). Never returns `sourceURL`.
+    static func suggestedExportURL(for sourceURL: URL,
+                                   stack: EditStack,
+                                   extension ext: String) -> URL {
+        let fm = FileManager.default
+        let dir = sourceURL.deletingLastPathComponent()
+        let stem = sourceURL.deletingPathExtension().lastPathComponent
+        let suffix = exportSuffix(for: stack)
+        let baseStem = stem.lowercased().hasSuffix(suffix.lowercased()) ? stem : "\(stem)\(suffix)"
+        let cleanExt = ext.lowercased()
+        let originalStd = sourceURL.standardizedFileURL
+
+        let first = dir.appendingPathComponent("\(baseStem).\(cleanExt)")
+        if first.standardizedFileURL != originalStd && !fm.fileExists(atPath: first.path) {
+            return first
+        }
+        var n = 2
+        while true {
+            let candidate = dir.appendingPathComponent("\(baseStem)-\(n).\(cleanExt)")
+            if candidate.standardizedFileURL != originalStd && !fm.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+            n += 1
+        }
+    }
+
+    /// Default format extension for quick export: PNG whenever the cutout
+    /// needs transparency, otherwise the user's last export format.
+    static func defaultExportSpec(for doc: OpenImage) -> (ext: String, quality: CGFloat) {
+        if doc.stack.subjectCutout?.needsAlpha == true {
+            return ("png", 1.0)
+        }
+        let defaults = UserDefaults.standard
+        let idx = defaults.object(forKey: ExportAccessory.lastFormatKey) as? Int ?? 0
+        let fmt = ExportAccessory.Format(rawValue: idx) ?? .jpeg
+        let q = fmt.isLossy
+            ? CGFloat(defaults.object(forKey: ExportAccessory.lastQualityKey) as? Double ?? 0.9)
+            : 1.0
+        return (fmt.type.preferredFilenameExtension ?? "jpg", q)
+    }
+
+    /// Suggested filename (with extension) shown in the Export menu & panel.
+    static func suggestedExportName(for doc: OpenImage) -> String {
+        let spec = defaultExportSpec(for: doc)
+        return suggestedExportURL(for: doc.url, stack: doc.stack, extension: spec.ext).lastPathComponent
+    }
+
+    /// One-click flattened export directly beside the original file using the
+    /// smart suffix (`-nobg` / `-edited` / `-copy`). Keeps the original intact.
+    @discardableResult
+    static func quickExport(doc: OpenImage, workspace: Workspace? = nil) -> URL? {
+        let spec = defaultExportSpec(for: doc)
+        let outURL = suggestedExportURL(for: doc.url, stack: doc.stack, extension: spec.ext)
+        guard let written = write(doc: doc, to: outURL, mode: .flattened,
+                                  stack: doc.stack, quality: spec.quality,
+                                  isExport: true) else {
+            return nil
+        }
+        if let workspace {
+            workspace.didExportFile(at: written.url)
+        }
+        return written.url
+    }
+
     /// A flattened copy in the format, quality and size chosen in the panel.
     /// The document keeps its file, its edits and its unsaved state.
     @discardableResult
-    static func export(doc: OpenImage) -> URL? {
+    static func export(doc: OpenImage, workspace: Workspace? = nil) -> URL? {
         let panel = NSSavePanel()
         panel.title = t("Exporta imaginea")
         panel.nameFieldLabel = t("Nume fisier:")
         panel.prompt = t("Exporta")
-        let accessory = ExportAccessory(baseName: doc.url.deletingPathExtension().lastPathComponent,
-                                        panel: panel)
+        let accessory = ExportAccessory(sourceURL: doc.url, stack: doc.stack, panel: panel)
         panel.accessoryView = accessory.accessoryView
         panel.isExtensionHidden = false
         panel.directoryURL = doc.url.deletingLastPathComponent()
@@ -364,8 +437,14 @@ enum SaveService {
             return nil
         }
         let stack = exportStack(for: doc, longEdge: accessory.longEdge)
-        return write(doc: doc, to: outURL, mode: .flattened, stack: stack,
-                     quality: accessory.quality, isExport: true)?.url
+        guard let written = write(doc: doc, to: outURL, mode: .flattened, stack: stack,
+                                  quality: accessory.quality, isExport: true) else {
+            return nil
+        }
+        if let workspace {
+            workspace.didExportFile(at: written.url)
+        }
+        return written.url
     }
 
     /// The document's stack, scaled down so the long side is at most
@@ -413,7 +492,8 @@ private final class ExportAccessory: NSObject {
 
     let view: NSView
     private weak var panel: NSSavePanel?
-    private let baseName: String
+    private let sourceURL: URL
+    private let stack: EditStack
     private let formatPopup = NSPopUpButton()
     private let qualitySlider = NSSlider(value: 0.9, minValue: 0.3, maxValue: 1.0,
                                          target: nil, action: nil)
@@ -421,11 +501,12 @@ private final class ExportAccessory: NSObject {
     private let sizeCheck = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private let sizeField = NSTextField(string: "2048")
 
-    private static let lastFormatKey = "exportFormat"
-    private static let lastQualityKey = "exportQuality"
+    fileprivate static let lastFormatKey = "exportFormat"
+    fileprivate static let lastQualityKey = "exportQuality"
 
-    init(baseName: String, panel: NSSavePanel) {
-        self.baseName = baseName
+    init(sourceURL: URL, stack: EditStack, panel: NSSavePanel) {
+        self.sourceURL = sourceURL
+        self.stack = stack
         self.panel = panel
         let defaults = UserDefaults.standard
         let grid = NSGridView(numberOfColumns: 3, rows: 0)
@@ -433,7 +514,13 @@ private final class ExportAccessory: NSObject {
         super.init()
 
         for f in Format.allCases { formatPopup.addItem(withTitle: f.label) }
-        formatPopup.selectItem(at: defaults.object(forKey: Self.lastFormatKey) as? Int ?? 0)
+        // Preserve transparency automatically by defaulting to PNG for transparent cutouts
+        // without overwriting the user's saved default format for regular photos.
+        if stack.subjectCutout?.needsAlpha == true {
+            formatPopup.selectItem(at: Format.png.rawValue)
+        } else {
+            formatPopup.selectItem(at: defaults.object(forKey: Self.lastFormatKey) as? Int ?? 0)
+        }
         formatPopup.target = self
         formatPopup.action = #selector(formatChanged)
 
@@ -491,8 +578,11 @@ private final class ExportAccessory: NSObject {
     }
 
     func applyFormat() {
+        let ext = format.type.preferredFilenameExtension ?? "jpg"
         panel?.allowedContentTypes = [format.type]
-        panel?.nameFieldStringValue = baseName + "." + (format.type.preferredFilenameExtension ?? "jpg")
+        panel?.nameFieldStringValue = SaveService.suggestedExportURL(
+            for: sourceURL, stack: stack, extension: ext
+        ).lastPathComponent
         qualitySlider.isEnabled = format.isLossy
         qualityLabel.textColor = format.isLossy ? .labelColor : .disabledControlTextColor
     }
