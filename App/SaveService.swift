@@ -256,11 +256,19 @@ enum SaveService {
             original: doc.originalImage,
             sourceCI: doc.sourceCIImage,
             stack: stack)
-        guard let cg = rendered.cgImage(
+        guard var cg = rendered.cgImage(
             forProposedRect: nil, context: nil, hints: nil)
         else {
             NSAlert.fail(t("Nu am putut randa imaginea.")).runModal()
             return nil
+        }
+        // Formats without an alpha channel (JPEG/BMP) drop transparency to black
+        // in ImageIO; composite transparent cutouts onto solid white instead.
+        let ext = url.pathExtension.lowercased()
+        if stack.subjectCutout?.needsAlpha == true,
+           ["jpg", "jpeg", "jpe", "bmp"].contains(ext),
+           let white = CutoutCompositor.flattenOverWhite(cg) {
+            cg = white
         }
 
         // We are writing real pixels here. In sidecar mode that only happens via
@@ -513,7 +521,7 @@ private final class ExportAccessory: NSObject {
     }
 }
 
-private extension NSAlert {
+extension NSAlert {
     static func fail(_ message: String) -> NSAlert {
         let a = NSAlert()
         a.alertStyle = .warning

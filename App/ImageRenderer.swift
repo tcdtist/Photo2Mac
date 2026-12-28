@@ -73,10 +73,67 @@ public enum ImageRenderer {
     }
 
     /// The whole stack as a Core Image graph, without rendering it.
-    /// Order: flip -> rotate -> crop -> adjustments -> resize (geometry first so
-    /// adjustments operate on the actually-displayed pixels, resize last so it
-    /// resamples the final result once).
+    /// Order: flip -> rotate -> crop -> adjustments -> subject cutout -> blur
+    /// regions -> resize (geometry first so adjustments operate on the
+    /// actually-displayed pixels, resize last so it resamples the final result
+    /// once). The cutout mask is found on the geometry stage, before
+    /// adjustments, so moving a Tune slider never re-runs subject detection.
     public static func pipeline(_ ciIn: CIImage, stack: EditStack) -> CIImage {
+        let geo = geometryStage(ciIn, stack: stack)
+        var ci = geo
+
+        let adj = stack.adjustments
+        if !adj.isNeutral {
+            ci = applyAdjustments(adj, to: ci)
+        }
+
+        if let cutout = stack.subjectCutout {
+            ci = applySubjectCutout(cutout, to: ci, geometry: geo, source: ciIn, stack: stack)
+        }
+
+        if !stack.blurRegions.isEmpty {
+            ci = applyBlurRegions(stack.blurRegions, to: ci)
+        }
+
+        if let spec = stack.resize {
+            ci = resize(ci, to: EditGeometry.resizedSize(spec, from: ci.extent.size))
+        }
+        return ci
+    }
+
+    /// Cache key for subject detection: the source image plus everything in
+    /// the stack that moves pixels before the cutout step.
+    static func subjectKey(source ciIn: CIImage, stack: EditStack) -> (key: String, source: AnyObject) {
+        let src: AnyObject = ciIn.cgImage ?? ciIn
+        var key = "\(ObjectIdentifier(src).hashValue)|\(Int(ciIn.extent.width))x\(Int(ciIn.extent.height))"
+        key += "|\(stack.flipHorizontal ? 1 : 0)\(stack.flipVertical ? 1 : 0)|\(String(format: "%.3f", stack.rotateDegrees))"
+        if let c = EditGeometry.effectiveCrop(for: stack, sourceSize: ciIn.extent.size) {
+            key += String(format: "|%.5f,%.5f,%.5f,%.5f", c.x, c.y, c.width, c.height)
+        }
+        return (key, src)
+    }
+
+    /// Subject analysis for the geometry stage of `stack` over `ciIn`.
+    static func subjectAnalysis(source ciIn: CIImage, stack: EditStack) -> SubjectAnalysis? {
+        let k = subjectKey(source: ciIn, stack: stack)
+        if let hit = SubjectSegmenter.cachedAnalysis(key: k.key) { return hit }
+        return SubjectSegmenter.analysis(for: geometryStage(ciIn, stack: stack), key: k.key, source: k.source)
+    }
+
+    private static func applySubjectCutout(_ cutout: SubjectCutout, to image: CIImage,
+                                           geometry geo: CIImage, source ciIn: CIImage,
+                                           stack: EditStack) -> CIImage {
+        let k = subjectKey(source: ciIn, stack: stack)
+        guard let analysis = SubjectSegmenter.cachedAnalysis(key: k.key)
+                ?? SubjectSegmenter.analysis(for: geo, key: k.key, source: k.source),
+              let mask = CutoutCompositor.workMask(analysis: analysis, cutout: cutout) else {
+            return image
+        }
+        return CutoutCompositor.composite(image, mask: mask, cutout: cutout)
+    }
+
+    /// Flip -> rotate -> crop, with the result's origin at (0, 0).
+    public static func geometryStage(_ ciIn: CIImage, stack: EditStack) -> CIImage {
         var ci = ciIn
         let sourceSize = ciIn.extent.size
 
@@ -117,19 +174,6 @@ public enum ImageRenderer {
             let r = CGRect(x: ext.minX + dx, y: ext.minY + dy, width: targetW, height: targetH)
             ci = ci.cropped(to: r)
                    .transformed(by: CGAffineTransform(translationX: -r.origin.x, y: -r.origin.y))
-        }
-
-        let adj = stack.adjustments
-        if !adj.isNeutral {
-            ci = applyAdjustments(adj, to: ci)
-        }
-
-        if !stack.blurRegions.isEmpty {
-            ci = applyBlurRegions(stack.blurRegions, to: ci)
-        }
-
-        if let spec = stack.resize {
-            ci = resize(ci, to: EditGeometry.resizedSize(spec, from: ci.extent.size))
         }
         return ci
     }
